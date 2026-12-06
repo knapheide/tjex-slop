@@ -27,22 +27,21 @@ For a full list of hotkeys, look at the example configuration in `~/.config/tjex
 
 ### Requirements
 
-* [python](https://www.python.org) __≥3.12__
 * [jq](https://jqlang.org) (or [jaq](https://github.com/01mf02/jaq), [gojq](https://github.com/itchyny/gojq))
 * If [atuin](https://atuin.sh) is available, the current prompt can be appended to the history with `M-<return>`.
 
 To use jaq or gojq, set `jq_command` in `~/.config/tjex/config.toml`.
 
-### With pipx
+### With cargo
 
 ```shell
-pipx install tjex
+cargo install --git https://github.com/knapheide/tjex.git
 ```
 
-or, to get the latest version directly from github:
+or, from a local checkout:
 
 ```shell
-pipx install git+https://github.com/knapheide/tjex.git
+cargo install --path .
 ```
 
 ## Hotkeys
@@ -113,7 +112,8 @@ An example configuration is automatically created when tjex is run for the first
 
 Key bindings can be customized as illustrated in the example configuration.
 
-Key names are taken from the curses library's `keyname` function.
+Key names follow the curses library's `keyname` function
+(e.g. `KEY_UP`, `KEY_NPAGE`, `kRIT5` for `C-<right>`, `M-f` for `Alt+f`).
 To find the name of a key, press it in tjex and watch the log output:
 
 ```shell
@@ -124,6 +124,19 @@ tail -f tjex.log
 # Now in the first terminal, press the desired key and look for a line of the form
 # DEBUG:tjex:key='...'
 ```
+
+## Development
+
+```shell
+cargo test
+```
+
+The integration tests in `tests/cases` replay key presses and compare the resulting screen contents.
+Cases that need jaq or gojq are skipped if those are not installed
+(set `TJEX_REQUIRE_ALL_JQS=1` to fail instead).
+To update the expected screens, run `TJEX_UPDATE_CASES=1 cargo test --test integration_test`
+(optionally with `TJEX_UPDATE_PATTERN=<regex>` to select cases).
+The hotkey tables above are checked by `cargo test` as well; regenerate them with `TJEX_UPDATE_README=1 cargo test --test readme`.
 
 ## Alternatives
 
@@ -155,5 +168,3 @@ tail -f tjex.log
     Currently, tjex waits for the jq call to finish and there is no way to abort.
   * Option to toggle between global / local formatting
 * `--watch` option to automatically re-run filter.
-  Probably using [watchdog](https://github.com/gorakhargosh/watchdog).
-* Cleaner way to get up-to-date config into subprocess

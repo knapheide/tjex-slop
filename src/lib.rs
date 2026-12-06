@@ -1,0 +1,18 @@
+//! tjex: a tabular json explorer.
+
+pub mod app;
+pub mod bindings;
+pub mod config;
+pub mod error;
+pub mod history;
+pub mod jq;
+pub mod json;
+pub mod json_table;
+pub mod keys;
+pub mod kill_ring;
+pub mod log;
+pub mod point;
+pub mod screen;
+pub mod table_panel;
+pub mod tempfiles;
+pub mod text_panel;

@@ -15,10 +15,8 @@ runs:
         curl -fsSL https://github.com/01mf02/jaq/releases/latest/download/jaq-$(uname -m)-unknown-linux-musl -o jaq
         chmod +x jaq
         echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-    - name: Install uv
-      uses: astral-sh/setup-uv@v7
+    - name: Install Rust
+      uses: dtolnay/rust-toolchain@stable
       with:
-        enable-cache: true
-    - name: Install Python 3.12
-      shell: bash
-      run: uv python install 3.12
+        components: rustfmt, clippy
+    - uses: Swatinem/rust-cache@v2

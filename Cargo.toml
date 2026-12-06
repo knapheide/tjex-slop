@@ -1,0 +1,21 @@
+[package]
+name = "tjex"
+version = "0.7.2"
+edition = "2024"
+description = "A Tabular Json Explorer"
+readme = "README.md"
+license = "MIT"
+authors = ["Justin Knapheide <mail@jknapheide.de>"]
+homepage = "https://github.com/knapheide/tjex"
+repository = "https://github.com/knapheide/tjex"
+rust-version = "1.85"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+crossterm = "0.29"
+indexmap = { version = "2", features = ["serde"] }
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
+tempfile = "3"
+toml = "0.9"

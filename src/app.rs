@@ -1,0 +1,539 @@
+//! The main application: wires panels, key bindings and jq together.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::Command;
+
+use serde_json::Value;
+
+use crate::bindings::{FunctionInfo, KeyBindings};
+use crate::config::{Config, make_bindings_table};
+use crate::error::{Result, TjexError};
+use crate::jq::{
+    Jq, JqResult, PENDING_MESSAGE, append_filter, append_selector, key_to_selector,
+    keys_to_selector, standalone_selector,
+};
+use crate::json::{dumps, dumps_str};
+use crate::json_table::TableKey;
+use crate::log;
+use crate::point::Point;
+use crate::screen::{A_DIM, Screen};
+use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
+use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
+
+/// Something that can display the screen and deliver key presses.
+pub trait Ui {
+    /// The next key press, if one is available right now.
+    fn next_key(&mut self) -> Option<String>;
+    /// Wait a little while for something to happen.
+    fn idle(&mut self);
+    fn size(&mut self) -> Point;
+    fn present(&mut self, screen: &Screen);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Event {
+    Key(String),
+    Status(String),
+    Quit,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlobalAction {
+    Quit,
+    ToggleActive,
+    Undo,
+    Redo,
+    AddToHistory,
+    Reload,
+}
+
+pub fn global_bindings() -> KeyBindings<GlobalAction> {
+    use GlobalAction::*;
+    let mut b = KeyBindings::default();
+    b.add(&["C-g", "C-d"], "quit", None, Quit);
+    b.add(
+        &["M-o", "C-o"],
+        "toggle_active",
+        Some("Toggle active panel between prompt and table"),
+        ToggleActive,
+    );
+    b.add(&["C-_", "ESC"], "undo", None, Undo);
+    b.add(&["M-_"], "redo", None, Redo);
+    b.add(
+        &["M-\n"],
+        "add_to_history",
+        Some("Append tjex call with current command to shell's history"),
+        AddToHistory,
+    );
+    b.add(
+        &["g", "\n"],
+        "reload",
+        Some("Re-run the current filter."),
+        Reload,
+    );
+    b
+}
+
+/// Default key bindings of all panels, under the names used in the config file.
+pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
+    vec![
+        ("global", global_bindings().info()),
+        ("prompt", prompt_bindings().info()),
+        ("table", table_bindings().info()),
+    ]
+}
+
+/// The hotkey tables as included in the README.
+pub fn hotkey_table() -> String {
+    let [global, prompt, table]: [_; 3] = default_bindings_info()
+        .into_iter()
+        .map(|(_, info)| info)
+        .collect::<Vec<_>>()
+        .try_into()
+        .unwrap();
+    make_bindings_table(&[
+        ("Global", global),
+        ("In Prompt", prompt),
+        ("In Table", table),
+    ])
+}
+
+/// Quote a string for bash, like Python's `shlex.quote`.
+pub fn shell_quote(s: &str) -> String {
+    if s.is_empty() {
+        return "''".to_string();
+    }
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || "@%+=:,./-".contains(c))
+    {
+        return s.to_string();
+    }
+    format!("'{}'", s.replace('\'', "'\"'\"'"))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Active {
+    Table,
+    Prompt,
+}
+
+pub struct Tjex {
+    config: Config,
+    /// Command line arguments, used to reconstruct the tjex call for the shell history.
+    pub argv: Vec<String>,
+    screen: Screen,
+    screen_size: Point,
+    table: TablePanel,
+    prompt_head: TextEditPanel,
+    prompt: TextEditPanel,
+    status: TextPanel,
+    status_detail: TextPanel,
+    status_detail_height: i32,
+    active: Active,
+    jq: Jq,
+    current_command: String,
+    table_cursor_history: HashMap<String, TableState>,
+    bindings: KeyBindings<GlobalAction>,
+    prompt_bindings: KeyBindings<PromptAction>,
+    table_bindings: KeyBindings<TableAction>,
+}
+
+impl Tjex {
+    pub fn new(config: Config, files: Vec<PathBuf>, command: &str, slurp: bool) -> Result<Self> {
+        let mut tjex = Tjex {
+            jq: Jq::new(
+                files,
+                slurp,
+                config.jq_command.clone(),
+                config.float_precision,
+            ),
+            table: TablePanel::new(config.max_cell_width),
+            config,
+            argv: Vec::new(),
+            screen: Screen::default(),
+            screen_size: Point::ZERO,
+            prompt_head: TextEditPanel::new("> "),
+            prompt: TextEditPanel::new(command),
+            status: TextPanel::new("", false),
+            status_detail: TextPanel {
+                attr: A_DIM,
+                ..TextPanel::new("", true)
+            },
+            status_detail_height: 0,
+            active: Active::Table,
+            current_command: command.to_string(),
+            table_cursor_history: HashMap::new(),
+            bindings: global_bindings(),
+            prompt_bindings: prompt_bindings(),
+            table_bindings: table_bindings(),
+        };
+        tjex.apply_config_bindings()?;
+        Ok(tjex)
+    }
+
+    fn apply_config_bindings(&mut self) -> Result<()> {
+        for (panel, keys) in &self.config.bindings {
+            for (key, function) in keys {
+                let result = match panel.as_str() {
+                    "global" => self.bindings.bind(key, function),
+                    "prompt" => self.prompt_bindings.bind(key, function),
+                    "table" => self.table_bindings.bind(key, function),
+                    _ => Err(format!("Unknown panel {panel:?}")),
+                };
+                result.map_err(|e| TjexError::new(format!("bindings.{panel}: {e}")))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn resize(&mut self) {
+        let size = self.screen_size;
+        self.screen.resize(size);
+        let screen = crate::screen::Region::new(Point::ZERO, size);
+        self.table
+            .resize(screen.sub(Point::ZERO, size - Point::new(3, 0)));
+        self.prompt_head
+            .resize(screen.sub(Point::new(size.y - 2, 0), Point::new(1, 2)));
+        self.prompt
+            .resize(screen.sub(Point::new(size.y - 2, 2), Point::new(1, size.x - 2)));
+        self.status
+            .resize(screen.sub(Point::new(size.y - 1, 0), Point::new(1, size.x)));
+        let h = self.status_detail_height;
+        self.status_detail
+            .resize(screen.sub(Point::new(size.y - 2 - h, 0), Point::new(h, size.x)));
+    }
+
+    pub fn set_status(&mut self, msg: &str) {
+        log::debug(msg);
+        let lines: Vec<&str> = msg.lines().collect();
+        self.status.content = lines.first().copied().unwrap_or("").to_string();
+        if lines.len() <= 1 {
+            self.status_detail_height = 0;
+            self.status_detail.content = String::new();
+        } else {
+            self.status_detail_height = lines.len() as i32;
+            self.status_detail.content = lines.join("\n");
+        }
+        self.resize();
+    }
+
+    /// Process a finished jq run. Returns true if a redraw is necessary.
+    fn update_jq_status(&mut self, block: bool) -> bool {
+        let Some(JqResult { message, table }) = self.jq.status(block) else {
+            return false;
+        };
+        if message == PENDING_MESSAGE {
+            // If result is pending, don't clear previous error message
+            let changed = self.status.content != message;
+            self.status.content = message;
+            return changed;
+        }
+        self.set_status(&message);
+        if let (Some(table), Some(command)) = (table, self.jq.command.clone()) {
+            self.table_cursor_history.insert(
+                std::mem::take(&mut self.current_command),
+                self.table.state(),
+            );
+            let state = self.table_cursor_history.get(&command).copied();
+            self.current_command = command;
+            self.table.update(table, state);
+        }
+        true
+    }
+
+    fn set_active(&mut self, active: Active) {
+        self.active = active;
+        self.table.active = active == Active::Table;
+        self.prompt.active = active == Active::Prompt;
+    }
+
+    fn prompt_append(&mut self, command: &str, cursor: Option<TableState>) {
+        let new_prompt = append_filter(&self.prompt.content(), command);
+        if let Some(cursor) = cursor {
+            self.table_cursor_history.insert(new_prompt.clone(), cursor);
+        }
+        self.prompt.set_content(&new_prompt);
+    }
+
+    fn append_history(&self) -> Event {
+        let mut cmd = vec!["tjex".to_string()];
+        let mut skip = false;
+        for arg in self.argv.iter().skip(1) {
+            if skip {
+                skip = false;
+            } else if arg == "-c" || arg == "--command" {
+                skip = true;
+            } else if !(arg.starts_with("-c") || arg.starts_with("--command")) {
+                cmd.push(arg.clone());
+            }
+        }
+        cmd.push("--command".to_string());
+        cmd.push(self.prompt.content());
+        let cmd_str = cmd
+            .iter()
+            .map(|a| shell_quote(a))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        log::debug(&format!("Trying to add to atuin history: {cmd_str}"));
+        let script = self
+            .config
+            .append_history_command
+            .replace("{}", &shell_quote(&cmd_str));
+        match Command::new("bash").args(["-c", &script]).output() {
+            Ok(output) if output.status.success() => {
+                Event::Status("Added to atuin history.".to_string())
+            }
+            Ok(output) => Event::Status(String::from_utf8_lossy(&output.stderr).into_owned()),
+            Err(e) => Event::Status(e.to_string()),
+        }
+    }
+
+    fn copy_json(&self, value: &Value) -> Result<Option<Event>> {
+        let s = match value {
+            Value::String(s) => s.clone(),
+            v => dumps(v),
+        };
+        self.config.do_copy(&s)?;
+        Ok(Some(Event::Status("Copied.".to_string())))
+    }
+
+    fn do_global(&mut self, action: GlobalAction) -> Result<Option<Event>> {
+        match action {
+            GlobalAction::Quit => return Ok(Some(Event::Quit)),
+            GlobalAction::ToggleActive => {
+                if self.active == Active::Prompt {
+                    self.update_jq_status(true);
+                }
+                if self.active != Active::Prompt || self.jq.latest_status.has_table {
+                    self.set_active(match self.active {
+                        Active::Table => Active::Prompt,
+                        Active::Prompt => Active::Table,
+                    });
+                }
+            }
+            GlobalAction::Undo => self.prompt.undo(),
+            GlobalAction::Redo => self.prompt.redo(),
+            GlobalAction::AddToHistory => return Ok(Some(self.append_history())),
+            GlobalAction::Reload => self.jq.update(&self.prompt.content(), true),
+        }
+        Ok(None)
+    }
+
+    fn do_prompt(&mut self, action: PromptAction) -> Result<Option<Event>> {
+        if action == PromptAction::Copy {
+            self.config.do_copy(&self.prompt.content())?;
+            return Ok(Some(Event::Status("Copied.".to_string())));
+        }
+        self.prompt.do_action(action);
+        Ok(None)
+    }
+
+    fn do_table(&mut self, action: TableAction) -> Result<Option<Event>> {
+        use TableAction::*;
+        if self.table.do_action(action) {
+            return Ok(None);
+        }
+        let not_iterable = || TjexError::new("Not an array or object");
+        match action {
+            CopyContent => {
+                let value = self.jq.run_plain(None)?;
+                self.config.do_copy(&dumps(&value))?;
+                return Ok(Some(Event::Status("Copied.".to_string())));
+            }
+            EnterCell => {
+                let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
+                self.prompt
+                    .set_content(&append_selector(&self.prompt.content(), &selector));
+            }
+            EnterRow => {
+                let selector = keys_to_selector(&[self.table.row_key()?]);
+                self.prompt
+                    .set_content(&append_selector(&self.prompt.content(), &selector));
+            }
+            CopyCellContent => {
+                let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
+                let command = match self.jq.command.as_deref() {
+                    None | Some("") => ".",
+                    Some(c) => c,
+                };
+                let value = self
+                    .jq
+                    .run_plain(Some(&append_selector(command, &selector)))?;
+                return self.copy_json(&value);
+            }
+            ExpandRow => {
+                let key = self.table.row_key()?;
+                let filter = format!("expand({})", key_json(key).ok_or_else(not_iterable)?);
+                self.prompt_append(&filter, Some(self.table.state()));
+            }
+            ExpandCol => {
+                let key = self.table.col_key()?;
+                let filter = format!(
+                    "map_values(expand({}))",
+                    key_json(key).ok_or_else(not_iterable)?
+                );
+                self.prompt_append(&filter, Some(self.table.state()));
+            }
+            DeleteRow => {
+                let key = self.table.row_key()?;
+                if *key == TableKey::Undefined {
+                    return Err(not_iterable());
+                }
+                let filter = format!("del({})", standalone_selector(&key_to_selector(key)));
+                self.prompt_append(&filter, Some(self.table.state()));
+            }
+            DeleteCol => {
+                let key = self.table.col_key()?;
+                if *key == TableKey::Undefined {
+                    return Err(not_iterable());
+                }
+                let filter = format!(
+                    "map_values(del({}))",
+                    standalone_selector(&key_to_selector(key))
+                );
+                self.prompt_append(&filter, Some(self.table.state()));
+            }
+            SelectCol => {
+                let key = self.table.col_key()?;
+                if *key == TableKey::Undefined {
+                    return Err(not_iterable());
+                }
+                let filter = format!("map_values({})", standalone_selector(&key_to_selector(key)));
+                self.prompt_append(&filter, Some(self.table.state().row_only()));
+            }
+            SortByCol => {
+                if !matches!(self.table.row_key()?, TableKey::Int(_)) {
+                    return Err(TjexError::new("Not an array"));
+                }
+                let key = self.table.col_key()?;
+                if *key == TableKey::Undefined {
+                    self.prompt
+                        .set_content(&append_filter(&self.prompt.content(), "sort"));
+                } else {
+                    let filter = format!("sort_by({})", standalone_selector(&key_to_selector(key)));
+                    self.prompt_append(&filter, Some(self.table.state().col_only()));
+                }
+            }
+            _ => unreachable!("handled by TablePanel::do_action"),
+        }
+        Ok(None)
+    }
+
+    /// Let the active panel handle a key press.
+    fn panel_handle_key(&mut self, key: String) -> Result<Option<Event>> {
+        match self.active {
+            Active::Table => {
+                let res = match self.table_bindings.get(&key) {
+                    Some(action) => self.do_table(action)?,
+                    None => Some(Event::Key(key)),
+                };
+                self.table.clamp_cursor();
+                Ok(res)
+            }
+            Active::Prompt => match self.prompt_bindings.get(&key) {
+                Some(action) => self.do_prompt(action),
+                None => {
+                    let mut chars = key.chars();
+                    match (chars.next(), chars.next()) {
+                        (Some(c), None) if c != '\n' && !c.is_control() => {
+                            self.prompt.insert_char(c);
+                            Ok(None)
+                        }
+                        _ => Ok(Some(Event::Key(key))),
+                    }
+                }
+            },
+        }
+    }
+
+    /// Handle a key press. Returns true if tjex should quit.
+    fn handle_key(&mut self, key: String) -> Result<bool> {
+        let Some(event) = self.panel_handle_key(key)? else {
+            return Ok(false);
+        };
+        let event = match event {
+            Event::Key(k) => match self.bindings.get(&k) {
+                Some(action) => self.do_global(action)?,
+                None => Some(Event::Key(k)),
+            },
+            event => Some(event),
+        };
+        match event {
+            Some(Event::Quit) => return Ok(true),
+            Some(Event::Status(msg)) => self.set_status(&msg),
+            Some(Event::Key(k)) if k == "KEY_RESIZE" => self.resize(),
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    fn draw(&mut self) {
+        let screen = &mut self.screen;
+        screen.erase();
+        self.table.draw(screen);
+        self.prompt_head.draw(screen);
+        self.prompt.draw(screen);
+        self.status.draw(screen);
+        self.status_detail.draw(screen);
+    }
+
+    pub fn run(&mut self, ui: &mut dyn Ui) -> i32 {
+        self.screen_size = ui.size();
+        self.resize();
+        self.set_active(if self.config.start_at_prompt {
+            Active::Prompt
+        } else {
+            Active::Table
+        });
+        self.jq.update(&self.prompt.content(), false);
+
+        let mut redraw = true;
+        loop {
+            if let Some(key) = ui.next_key() {
+                log::debug(&format!("key={key:?}"));
+                self.screen_size = ui.size();
+                match self.handle_key(key) {
+                    Ok(true) => return 0,
+                    Ok(false) => {}
+                    Err(e) => self.set_status(&e.msg),
+                }
+                self.jq.update(&self.prompt.content(), false);
+                redraw = true;
+                continue;
+            }
+
+            if self.update_jq_status(false) || redraw {
+                self.draw();
+                ui.present(&self.screen);
+                redraw = false;
+                continue;
+            }
+
+            ui.idle();
+        }
+    }
+}
+
+/// JSON representation of a key, as used in `expand(...)`.
+fn key_json(key: &TableKey) -> Option<String> {
+    match key {
+        TableKey::Undefined => None,
+        TableKey::Int(i) => Some(i.to_string()),
+        TableKey::Str(s) => Some(dumps_str(s)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quoting() {
+        assert_eq!(shell_quote("abc"), "abc");
+        assert_eq!(shell_quote(""), "''");
+        assert_eq!(shell_quote("a b"), "'a b'");
+        assert_eq!(shell_quote("it's"), "'it'\"'\"'s'");
+    }
+}

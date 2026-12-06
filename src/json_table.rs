@@ -1,0 +1,426 @@
+//! Conversion of JSON values into tables.
+
+use std::cmp::Ordering;
+use std::collections::HashSet;
+
+use indexmap::{IndexMap, IndexSet};
+use serde_json::Value;
+
+use crate::json::{Num, dumps_str};
+use crate::point::Point;
+use crate::screen::{
+    A_DIM, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED, COLOR_YELLOW,
+    Region, Screen, color_pair,
+};
+
+/// Key of a table row or column.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum TableKey {
+    /// The row / column showing the value itself.
+    Undefined,
+    Int(usize),
+    Str(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StringCell {
+    pub s: String,
+    /// Length in characters
+    pub len: usize,
+    pub color: Option<u8>,
+    pub fixed_width: bool,
+    pub attr: Attr,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum TableCell {
+    Str(StringCell),
+    Num(Num),
+}
+
+fn string_cell(s: &str, color: Option<u8>, fixed_width: bool, attr: Attr) -> TableCell {
+    TableCell::Str(StringCell {
+        s: s.to_string(),
+        len: s.chars().count(),
+        color,
+        fixed_width,
+        attr,
+    })
+}
+
+fn str_to_table_cell(s: &str) -> TableCell {
+    if s.is_empty() {
+        return string_cell("\"\"", None, false, A_DIM);
+    }
+    let encoded = dumps_str(s);
+    if s != &encoded[1..encoded.len() - 1] {
+        string_cell(&encoded, None, false, 0)
+    } else {
+        string_cell(s, None, false, 0)
+    }
+}
+
+pub fn to_table_cell(v: &Value) -> TableCell {
+    match v {
+        Value::Bool(false) => string_cell("false", Some(COLOR_RED), true, 0),
+        Value::Bool(true) => string_cell("true", Some(COLOR_GREEN), true, 0),
+        Value::Number(n) => TableCell::Num(Num::from_json(n)),
+        Value::String(s) => str_to_table_cell(s),
+        Value::Array(a) if a.is_empty() => string_cell("[]", Some(COLOR_MAGENTA), true, A_DIM),
+        Value::Array(_) => string_cell("[…]", Some(COLOR_MAGENTA), true, 0),
+        Value::Object(o) if o.is_empty() => string_cell("{}", Some(COLOR_MAGENTA), true, A_DIM),
+        Value::Object(_) => string_cell("{…}", Some(COLOR_MAGENTA), true, 0),
+        Value::Null => string_cell("null", Some(COLOR_YELLOW), true, A_DIM),
+    }
+}
+
+pub fn key_to_table_cell(k: &TableKey) -> TableCell {
+    match k {
+        TableKey::Undefined => string_cell("", None, false, 0),
+        TableKey::Int(i) => TableCell::Num(Num::int(i.to_string())),
+        TableKey::Str(s) => str_to_table_cell(s),
+    }
+}
+
+pub type TableRow = IndexMap<TableKey, TableCell>;
+pub type TableContent = IndexMap<TableKey, TableRow>;
+
+fn to_row(v: &Value) -> TableRow {
+    let mut row = IndexMap::new();
+    row.insert(TableKey::Undefined, to_table_cell(v));
+    match v {
+        Value::Array(a) => {
+            for (i, x) in a.iter().enumerate() {
+                row.insert(TableKey::Int(i), to_table_cell(x));
+            }
+        }
+        Value::Object(o) => {
+            for (k, x) in o {
+                row.insert(TableKey::Str(k.clone()), to_table_cell(x));
+            }
+        }
+        _ => {}
+    }
+    row
+}
+
+pub fn to_table_content(v: &Value) -> TableContent {
+    match v {
+        Value::Array(a) => a
+            .iter()
+            .enumerate()
+            .map(|(i, x)| (TableKey::Int(i), to_row(x)))
+            .collect(),
+        Value::Object(o) => o
+            .iter()
+            .map(|(k, x)| (TableKey::Str(k.clone()), to_row(x)))
+            .collect(),
+        _ => IndexMap::from([(TableKey::Undefined, to_row(v))]),
+    }
+}
+
+/// True if `a` shares at least as long a prefix with `base` as `b` does.
+fn compare_prefix_len(base: Option<&str>, a: &str, b: &str) -> bool {
+    let Some(base) = base else {
+        return true;
+    };
+    let (a, b): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
+    for (i, c) in base.chars().enumerate() {
+        if i >= b.len() || b[i] != c {
+            return true;
+        }
+        if i >= a.len() || a[i] != c {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_numeric(s: &str) -> bool {
+    !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn numeric_cmp(a: &str, b: &str) -> Ordering {
+    let a = a.trim_start_matches('0');
+    let b = b.trim_start_matches('0');
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// Merge two key orders, trying to keep related keys together.
+/// `a_set` must contain the elements of `a`.
+pub fn merge_keys(a_set: &HashSet<String>, a: &[String], b: &[String]) -> Vec<String> {
+    let b_set: HashSet<&str> = b.iter().map(String::as_str).collect();
+    let (mut ia, mut ib) = (0, 0);
+    let mut res: IndexSet<&str> = IndexSet::new();
+    let mut prev_key: Option<&str> = None;
+
+    let finish = |res: IndexSet<&str>, rest: &[String]| -> Vec<String> {
+        let mut out: Vec<String> = res.iter().map(|s| s.to_string()).collect();
+        out.extend(rest.iter().filter(|k| !res.contains(k.as_str())).cloned());
+        out
+    };
+
+    loop {
+        if ia >= a.len() {
+            return finish(res, &b[ib..]);
+        }
+        if ib >= b.len() {
+            return finish(res, &a[ia..]);
+        }
+        let (x, y) = (a[ia].as_str(), b[ib].as_str());
+
+        let (take_a, take_b) = if res.contains(x) {
+            (true, false)
+        } else if res.contains(y) {
+            (false, true)
+        } else if x == y {
+            (true, true)
+        } else if a_set.contains(y) {
+            (true, false)
+        } else if b_set.contains(x) {
+            (false, true)
+        } else if is_numeric(x) && is_numeric(y) {
+            let a_first = numeric_cmp(x, y) == Ordering::Less;
+            (a_first, !a_first)
+        } else {
+            let a_first = compare_prefix_len(prev_key, x, y);
+            (a_first, !a_first)
+        };
+
+        if take_a {
+            if res.insert(x) {
+                prev_key = Some(x);
+            }
+            ia += 1;
+        }
+        if take_b {
+            if res.insert(y) {
+                prev_key = Some(y);
+            }
+            ib += 1;
+        }
+    }
+}
+
+/// Collect the keys of several rows (or one list of row keys) into a single
+/// order: `Undefined` first, then string keys, then integer indices.
+pub fn collect_keys<'a, E, I>(entries: E) -> Vec<TableKey>
+where
+    E: IntoIterator<Item = I>,
+    I: IntoIterator<Item = &'a TableKey>,
+{
+    let mut undefined = false;
+    let mut keys_set: HashSet<String> = HashSet::new();
+    let mut keys_order: Vec<String> = Vec::new();
+    let mut max_len = 0;
+    for entry in entries {
+        let mut str_keys: Vec<String> = Vec::new();
+        let mut new_key = false;
+        for key in entry {
+            match key {
+                TableKey::Undefined => undefined = true,
+                TableKey::Int(i) => max_len = max_len.max(i + 1),
+                TableKey::Str(s) => {
+                    new_key |= !keys_set.contains(s);
+                    str_keys.push(s.clone());
+                }
+            }
+        }
+        if new_key {
+            keys_order = merge_keys(&keys_set, &keys_order, &str_keys);
+            keys_set.extend(str_keys);
+        }
+    }
+    let mut res = Vec::with_capacity(undefined as usize + keys_order.len() + max_len);
+    if undefined {
+        res.push(TableKey::Undefined);
+    }
+    res.extend(keys_order.into_iter().map(TableKey::Str));
+    res.extend((0..max_len).map(TableKey::Int));
+    res
+}
+
+fn integer_digits_of(v: i32) -> i32 {
+    Num::int(v.abs().to_string()).integer_digits()
+}
+
+/// Determines the layout of one table column and draws its cells.
+#[derive(Clone, Debug, PartialEq)]
+pub struct JsonCellFormatter {
+    pub negative: bool,
+    pub integer_width: i32,
+    pub fraction_width: Option<i32>,
+    pub exponent_width: i32,
+    pub min_width: i32,
+    pub width: i32,
+    pub float_precision: i32,
+}
+
+impl JsonCellFormatter {
+    pub fn new<'a>(cells: impl IntoIterator<Item = &'a TableCell>, float_precision: i32) -> Self {
+        // For string cells
+        let mut min_width = 1;
+        let mut full_width = 1;
+
+        // For number cells
+        let mut negative = false;
+        let mut integer_width = 1;
+        let mut fraction_width: Option<i32> = None;
+        let mut exponent_width = 2;
+
+        for cell in cells {
+            match cell {
+                TableCell::Str(c) => {
+                    let len = c.len as i32;
+                    full_width = full_width.max(len);
+                    if c.fixed_width {
+                        min_width = min_width.max(len);
+                    }
+                }
+                TableCell::Num(v) => {
+                    negative |= v.is_negative();
+                    let digits = v.integer_digits();
+                    exponent_width = exponent_width.max(integer_digits_of(digits));
+                    integer_width = integer_width.max(digits);
+                    if let Num::Float(f) = v {
+                        let fw = fraction_width.get_or_insert(1);
+                        if *f != 0.0 {
+                            *fw = (*fw).max(float_precision - digits);
+                        }
+                    }
+                }
+            }
+        }
+
+        let neg = negative as i32;
+        let has_fraction = fraction_width.is_some() as i32;
+        JsonCellFormatter {
+            negative,
+            integer_width,
+            fraction_width,
+            exponent_width,
+            min_width: min_width
+                .max(neg + (integer_width + 2 * has_fraction).min(5 + exponent_width)),
+            width: full_width
+                .max(neg + integer_width + 1 + fraction_width.filter(|&w| w != 0).unwrap_or(-1)),
+            float_precision,
+        }
+    }
+
+    pub fn final_width(&self, max_width: Option<i32>) -> i32 {
+        let width = match max_width {
+            Some(m) => self.width.min(m),
+            None => self.width,
+        };
+        width.max(self.min_width)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        cell: &TableCell,
+        screen: &mut Screen,
+        region: &Region,
+        pos: Point,
+        max_width: Option<i32>,
+        attr: Attr,
+        force_left: bool,
+    ) {
+        let width = self.final_width(max_width);
+        match cell {
+            TableCell::Str(c) => {
+                let a = c.attr | c.color.map_or(0, color_pair) | attr;
+                if c.len as i32 > width {
+                    let mut s: String = c.s.chars().take((width - 1).max(0) as usize).collect();
+                    s.push('…');
+                    region.insstr(screen, pos, &s, a);
+                } else {
+                    region.insstr(screen, pos, &c.s, a);
+                }
+            }
+            TableCell::Num(v) => {
+                let neg = self.negative as i32;
+                let blue = color_pair(COLOR_BLUE) | attr;
+                let integer_width = self
+                    .integer_width
+                    .min(width - neg - 2 * self.fraction_width.is_some() as i32);
+                let fraction_width = self
+                    .fraction_width
+                    .map(|f| f.min(width - neg - integer_width - 1));
+                let digits = v.integer_digits();
+                let nonneg_pad = (!v.is_negative() && self.negative) as i32;
+
+                let int_pad = integer_width - digits;
+                if int_pad >= 0 {
+                    let pad = Point::new(0, if force_left { 0 } else { nonneg_pad + int_pad });
+                    let s = match v {
+                        Num::Int(s) => s.clone(),
+                        Num::Float(f) => {
+                            let fw = fraction_width
+                                .unwrap_or(1)
+                                .min(self.float_precision - digits)
+                                .max(1);
+                            format!("{:.*}", fw as usize, f)
+                        }
+                    };
+                    region.insstr(screen, pos + pad, &s, blue);
+                    let underscores = neg + integer_width - v.is_negative() as i32 - digits;
+                    if !force_left && underscores > 1 {
+                        region.chgat(
+                            screen,
+                            pos,
+                            underscores - 1,
+                            color_pair(COLOR_BLUE) | A_DIM | A_UNDERLINE | attr,
+                        );
+                    }
+                } else {
+                    let precision = self
+                        .float_precision
+                        .min(width - neg - 4 - self.exponent_width)
+                        .max(0);
+                    let s = v.format_exp(precision as usize);
+                    region.insstr(screen, pos + Point::new(0, nonneg_pad), &s, blue);
+                }
+            }
+        }
+    }
+}
+
+/// Tabular representation of a JSON value.
+#[derive(Clone, Debug, Default)]
+pub struct Table {
+    pub content: TableContent,
+    pub row_keys: Vec<TableKey>,
+    pub row_headers: Vec<TableCell>,
+    pub col_keys: Vec<TableKey>,
+    pub col_headers: Vec<TableCell>,
+    /// Formatter for the row headers, followed by one per column.
+    pub col_formatters: Vec<JsonCellFormatter>,
+}
+
+pub fn json_to_table(v: &Value, float_precision: i32) -> Table {
+    let content = to_table_content(v);
+
+    let row_keys = collect_keys([content.keys()]);
+    let row_headers: Vec<TableCell> = row_keys.iter().map(key_to_table_cell).collect();
+    let col_keys = collect_keys(content.values().map(|r| r.keys()));
+    let col_headers: Vec<TableCell> = col_keys.iter().map(key_to_table_cell).collect();
+
+    let mut col_formatters = Vec::with_capacity(col_keys.len() + 1);
+    col_formatters.push(JsonCellFormatter::new(&row_headers, float_precision));
+    for (c, h) in col_keys.iter().zip(&col_headers) {
+        col_formatters.push(JsonCellFormatter::new(
+            std::iter::once(h).chain(content.values().filter_map(|r| r.get(c))),
+            float_precision,
+        ));
+    }
+
+    Table {
+        content,
+        row_keys,
+        row_headers,
+        col_keys,
+        col_headers,
+        col_formatters,
+    }
+}

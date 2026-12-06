@@ -1,0 +1,211 @@
+use std::io::{self, IsTerminal, Read, Stdout, Write};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+
+use clap::Parser;
+use crossterm::event::{self, Event as TermEvent, KeyEventKind};
+use crossterm::style::{Attribute, Color, Print, SetAttribute, SetForegroundColor};
+use crossterm::{cursor, execute, queue, terminal};
+
+use tjex::app::{Tjex, Ui, default_bindings_info};
+use tjex::config::Config;
+use tjex::keys::key_name;
+use tjex::point::Point;
+use tjex::screen::{A_BOLD, A_DIM, A_REVERSE, A_UNDERLINE, Attr, Cell, Screen, pair_number};
+use tjex::tempfiles::TmpFiles;
+
+/// A tabular json explorer.
+#[derive(Parser, Debug)]
+#[command(version, about)]
+struct Args {
+    /// Input files. If none are given, read from stdin.
+    file: Vec<PathBuf>,
+    /// Initial jq filter
+    #[arg(short, long, default_value = "")]
+    command: String,
+    /// Configuration file [default: ~/.config/tjex/config.toml]
+    #[arg(long)]
+    config: Option<PathBuf>,
+    /// Write debug log to this file
+    #[arg(long)]
+    logfile: Option<PathBuf>,
+    #[arg(short = 'w', long)]
+    max_cell_width: Option<i32>,
+    /// Pass --slurp to jq
+    #[arg(short, long)]
+    slurp: bool,
+    /// Use `null` as input
+    #[arg(short, long)]
+    null_input: bool,
+}
+
+/// Renders to the terminal using crossterm.
+struct TerminalUi {
+    out: Stdout,
+    last: Vec<Vec<Cell>>,
+}
+
+fn restore_terminal() {
+    let _ = execute!(io::stdout(), cursor::Show, terminal::LeaveAlternateScreen);
+    let _ = terminal::disable_raw_mode();
+}
+
+impl TerminalUi {
+    fn new() -> io::Result<Self> {
+        terminal::enable_raw_mode()?;
+        let mut out = io::stdout();
+        execute!(out, terminal::EnterAlternateScreen, cursor::Hide)?;
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            restore_terminal();
+            default_hook(info);
+        }));
+        Ok(TerminalUi {
+            out,
+            last: Vec::new(),
+        })
+    }
+
+    fn write_attr(&mut self, attr: Attr) -> io::Result<()> {
+        queue!(self.out, SetAttribute(Attribute::Reset))?;
+        for (flag, a) in [
+            (A_BOLD, Attribute::Bold),
+            (A_DIM, Attribute::Dim),
+            (A_UNDERLINE, Attribute::Underlined),
+            (A_REVERSE, Attribute::Reverse),
+        ] {
+            if attr & flag != 0 {
+                queue!(self.out, SetAttribute(a))?;
+            }
+        }
+        match pair_number(attr) {
+            0 => {}
+            c => queue!(self.out, SetForegroundColor(Color::AnsiValue(c)))?,
+        }
+        Ok(())
+    }
+
+    fn draw(&mut self, screen: &Screen) -> io::Result<()> {
+        let rows = screen.rows();
+        if self.last.len() != rows.len()
+            || self.last.first().map(Vec::len) != rows.first().map(Vec::len)
+        {
+            self.last.clear();
+            queue!(self.out, terminal::Clear(terminal::ClearType::All))?;
+        }
+        queue!(self.out, terminal::BeginSynchronizedUpdate)?;
+        for (y, row) in rows.iter().enumerate() {
+            if self.last.get(y) == Some(row) {
+                continue;
+            }
+            queue!(self.out, cursor::MoveTo(0, y as u16))?;
+            let mut attr = None;
+            for cell in row {
+                if attr != Some(cell.attr) {
+                    self.write_attr(cell.attr)?;
+                    attr = Some(cell.attr);
+                }
+                let ch = if cell.ch.is_control() { ' ' } else { cell.ch };
+                queue!(self.out, Print(ch))?;
+            }
+            queue!(self.out, SetAttribute(Attribute::Reset))?;
+        }
+        queue!(self.out, terminal::EndSynchronizedUpdate)?;
+        self.out.flush()?;
+        self.last = rows.to_vec();
+        Ok(())
+    }
+}
+
+impl Drop for TerminalUi {
+    fn drop(&mut self) {
+        restore_terminal();
+    }
+}
+
+impl Ui for TerminalUi {
+    fn next_key(&mut self) -> Option<String> {
+        if !event::poll(Duration::ZERO).unwrap_or(false) {
+            return None;
+        }
+        match event::read().ok()? {
+            TermEvent::Key(key) if key.kind != KeyEventKind::Release => key_name(&key),
+            TermEvent::Resize(_, _) => Some("KEY_RESIZE".to_string()),
+            _ => None,
+        }
+    }
+
+    fn idle(&mut self) {
+        let _ = event::poll(Duration::from_millis(10));
+    }
+
+    fn size(&mut self) -> Point {
+        let (w, h) = terminal::size().unwrap_or((80, 24));
+        Point::new(h as i32, w as i32)
+    }
+
+    fn present(&mut self, screen: &Screen) {
+        let _ = self.draw(screen);
+    }
+}
+
+fn run(args: Args) -> Result<i32, String> {
+    tjex::log::setup(args.logfile.as_deref()).map_err(|e| format!("logfile: {e}"))?;
+
+    let mut tmp = TmpFiles::default();
+    let mut tmpfile = |content: &[u8]| tmp.create(content).map_err(|e| e.to_string());
+
+    let mut files = args.file;
+    if args.null_input {
+        files = vec![tmpfile(b"null")?];
+    }
+    if files.is_empty() {
+        if io::stdin().is_terminal() {
+            return Err("no input files given and stdin is a terminal".to_string());
+        }
+        let mut input = Vec::new();
+        io::stdin()
+            .read_to_end(&mut input)
+            .map_err(|e| format!("stdin: {e}"))?;
+        files = vec![tmpfile(&input)?];
+    }
+    for file in &mut files {
+        if !file.is_file() {
+            let content = std::fs::read(&*file).map_err(|e| format!("{}: {e}", file.display()))?;
+            *file = tmpfile(&content)?;
+        }
+    }
+
+    let config_path = args.config.unwrap_or_else(|| {
+        let home = std::env::var_os("HOME").unwrap_or_default();
+        PathBuf::from(home)
+            .join(".config")
+            .join("tjex")
+            .join("config.toml")
+    });
+    let mut config =
+        Config::load_file(&config_path, &default_bindings_info()).map_err(|e| e.msg)?;
+    if let Some(width) = args.max_cell_width {
+        config.max_cell_width = width;
+    }
+
+    let mut tjex = Tjex::new(config, files, &args.command, args.slurp).map_err(|e| e.msg)?;
+    tjex.argv = std::env::args().collect();
+
+    let mut ui = TerminalUi::new().map_err(|e| format!("terminal: {e}"))?;
+    let code = tjex.run(&mut ui);
+    drop(ui);
+    drop(tmp);
+    Ok(code)
+}
+
+fn main() -> ExitCode {
+    match run(Args::parse()) {
+        Ok(code) => ExitCode::from(code as u8),
+        Err(msg) => {
+            eprintln!("tjex: {msg}");
+            ExitCode::FAILURE
+        }
+    }
+}
