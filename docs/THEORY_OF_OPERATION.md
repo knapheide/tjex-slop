@@ -23,14 +23,7 @@ shape the whole design:
 3. jq runs can be slow, so they must happen in the background, and must be
    cancellable when the prompt changes again before they finish.
 
-```
-              keys                     prompt text
-  terminal ─────────▶ Tjex (app.rs) ───────────────▶ Jq (jq.rs)
-     ▲                   │    ▲                        │  spawns
-     │                   │    │ JqResult               ▼
-     │   Screen          │    └──── background thread ─ jq process ◀── input files
-     └───────────────────┘          (json_to_table)
-```
+![Data flow: keys go from the terminal to Tjex, which hands the prompt text to Jq; Jq spawns a worker thread that runs the jq process on the input files and sends a JqResult back to Tjex, which draws the Screen to the terminal. A prompt change kills the running jq process.](images/data-flow.svg)
 
 ## 2. Source map
 
@@ -272,17 +265,7 @@ ported unchanged.
 
 Layout (`Tjex::resize`), bottom-up:
 
-```
-┌──────────────────────────────────────────┐
-│ table (col header row, row header col,   │
-│        scrollable content)               │
-│                                          │
-│ [status detail: extra lines of a multi-  │  only if status has >1 line
-│  line message, dim, overlays table]      │
-│ > prompt                                 │
-│ status (first line of message)           │
-└──────────────────────────────────────────┘
-```
+![Screen layout: the table fills the screen, with pinned column headers along the top and row headers down the left; below it are an optional status-detail area for multi-line messages, the prompt line, and the status line.](images/screen-layout.svg)
 
 The table panel's three sub-regions (row headers, column headers, content)
 share one scroll offset, restricted to the relevant axis, so headers stay

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 380" width="900" height="380" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13">
+  <title>tjex screen layout</title>
+  <rect width="900" height="380" rx="8" fill="#ffffff"/>
+
+  <!-- screen frame -->
+  <rect x="20" y="20" width="540" height="340" rx="4" fill="#fbfcfd" stroke="#3b4a5a" stroke-width="1.5"/>
+
+  <!-- table: column headers, row headers, content -->
+  <rect x="21" y="21" width="538" height="24" fill="#e3effd"/>
+  <rect x="21" y="21" width="44" height="219" fill="#e3effd"/>
+  <rect x="21" y="21" width="44" height="24" fill="#c9dcf5"/>
+  <rect x="65" y="45" width="494" height="195" fill="#ffffff"/>
+
+  <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="13" fill="#1f2933">
+    <g font-weight="700">
+      <text x="75" y="38">name</text><text x="175" y="38">age</text><text x="235" y="38">tags</text><text x="305" y="38">address</text>
+      <text x="55" y="64" text-anchor="end">0</text><text x="55" y="84" text-anchor="end">1</text><text x="55" y="104" text-anchor="end">2</text><text x="55" y="124" text-anchor="end">3</text>
+    </g>
+    <text x="75" y="64">Ada</text><text x="175" y="64" fill="#1a5fb4">36</text><text x="235" y="64" fill="#8e3fa6">[…]</text><text x="305" y="64" fill="#8e3fa6">{…}</text>
+    <rect x="171" y="70" width="40" height="19" fill="#1f2933"/>
+    <text x="75" y="84">Grace</text><text x="175" y="84" fill="#ffffff">85</text><text x="235" y="84" fill="#8e3fa6">[…]</text><text x="305" y="84" fill="#8e3fa6">{…}</text>
+    <text x="75" y="104">Linus</text><text x="175" y="104" fill="#1a5fb4">56</text><text x="235" y="104" fill="#8e3fa6" opacity="0.6">[]</text><text x="305" y="104" fill="#b08800" opacity="0.6">null</text>
+    <text x="75" y="124">Barbara</text><text x="175" y="124" fill="#1a5fb4">85</text><text x="235" y="124" fill="#8e3fa6">[…]</text><text x="305" y="124" fill="#8e3fa6">{…}</text>
+  </g>
+
+  <!-- status detail overlay -->
+  <rect x="21" y="240" width="538" height="60" fill="#f1f3f5" stroke="#9aa5b1" stroke-dasharray="5 4"/>
+  <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" fill="#6b7785">
+    <text x="28" y="257">jq: error: syntax error, unexpected end of file</text>
+    <text x="28" y="275">.users | map(.name</text>
+    <text x="28" y="293">jq: 1 compile error</text>
+  </g>
+
+  <!-- prompt -->
+  <rect x="21" y="300" width="538" height="30" fill="#ffffff"/>
+  <g font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" font-size="14" fill="#1f2933">
+    <text x="28" y="320" font-weight="700">&gt;</text>
+    <text x="44" y="320">.users | map(.name</text>
+    <rect x="198" y="306" width="9" height="18" fill="#1f2933"/>
+  </g>
+  <line x1="21" y1="330" x2="559" y2="330" stroke="#d5dbe1"/>
+  <!-- status line -->
+  <text x="28" y="350" font-family="ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace" fill="#1f2933">jq: error: syntax error, unexpected end of file</text>
+
+  <!-- annotations -->
+  <g stroke="#5f6b7a" stroke-width="1" fill="none">
+    <polyline points="520,33 590,33"/>
+    <polyline points="43,140 43,160 590,160" />
+    <polyline points="480,100 590,100"/>
+    <polyline points="540,270 590,270"/>
+    <polyline points="540,315 590,315"/>
+    <polyline points="540,345 590,345"/>
+  </g>
+  <g fill="#5f6b7a"><circle cx="520" cy="33" r="3"/><circle cx="43" cy="140" r="3"/><circle cx="480" cy="100" r="3"/><circle cx="540" cy="270" r="3"/><circle cx="540" cy="315" r="3"/><circle cx="540" cy="345" r="3"/></g>
+  <g fill="#1f2933">
+    <text x="598" y="30" font-weight="600">Column headers</text>
+    <text x="598" y="46" font-size="12" fill="#5f6b7a">pinned vertically, scroll with x</text>
+    <text x="598" y="97" font-weight="600">Content</text>
+    <text x="598" y="113" font-size="12" fill="#5f6b7a">scrolls; cursor cell in reverse video</text>
+    <text x="598" y="157" font-weight="600">Row headers</text>
+    <text x="598" y="173" font-size="12" fill="#5f6b7a">pinned horizontally, scroll with y</text>
+    <text x="598" y="262" font-weight="600">Status detail</text>
+    <text x="598" y="278" font-size="12" fill="#5f6b7a">only for multi-line messages;</text>
+    <text x="598" y="292" font-size="12" fill="#5f6b7a">dim, drawn over the table</text>
+    <text x="598" y="312" font-weight="600">Prompt</text>
+    <text x="598" y="327" font-size="12" fill="#5f6b7a">"&gt; " head + emacs-style editor</text>
+    <text x="598" y="350" font-weight="600">Status line</text>
+    <text x="598" y="365" font-size="12" fill="#5f6b7a">first line of the message, or "..."</text>
+  </g>
+</svg>
