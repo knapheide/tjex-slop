@@ -176,6 +176,7 @@ impl TextEditPanel {
 
     pub fn resize(&mut self, region: Region) {
         self.region = region.with_offset(self.region.offset);
+        self.update_content_base();
     }
 
     fn next_word(&self) -> usize {
