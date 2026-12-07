@@ -34,7 +34,8 @@ impl Num {
     pub fn is_negative(&self) -> bool {
         match self {
             Num::Int(s) => s.starts_with('-'),
-            Num::Float(f) => *f < 0.0,
+            // Includes -0.0, which is drawn with a sign.
+            Num::Float(f) => f.is_sign_negative(),
         }
     }
 
