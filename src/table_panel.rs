@@ -2,7 +2,7 @@
 
 use crate::bindings::KeyBindings;
 use crate::error::{Result, TjexError};
-use crate::json_table::{Table, TableKey};
+use crate::json_table::{IntFormat, Table, TableKey};
 use crate::point::Point;
 use crate::screen::{A_BOLD, A_REVERSE, Region, Screen};
 
@@ -54,6 +54,8 @@ pub enum TableAction {
     DeleteCol,
     SelectCol,
     SortByCol,
+    HexSigned,
+    HexTwosComplement,
 }
 
 pub fn table_bindings() -> KeyBindings<TableAction> {
@@ -160,6 +162,21 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         Some("Sort rows by the selected column.\nWorks only for arrays right now.\n"),
         SortByCol,
     );
+    b.add(
+        &["x"],
+        "hex_signed",
+        Some("Toggle: display integers as sign + 0x + absolute value in hexadecimal"),
+        HexSigned,
+    );
+    b.add(
+        &["X"],
+        "hex_twos_complement",
+        Some(
+            "Toggle: display integers as 0x + two's complement in hexadecimal,\n\
+             sign-extended to a common width per column.\n",
+        ),
+        HexTwosComplement,
+    );
     b
 }
 
@@ -167,6 +184,7 @@ pub struct TablePanel {
     max_cell_width_override: Option<i32>,
     default_max_cell_width: i32,
     full_cell_width: bool,
+    int_format: IntFormat,
     pub table: Table,
     /// Start of each column, followed by the end of the last one.
     offsets: Vec<i32>,
@@ -189,6 +207,7 @@ impl TablePanel {
             max_cell_width_override: None,
             default_max_cell_width,
             full_cell_width: false,
+            int_format: IntFormat::Decimal,
             table: Table::default(),
             offsets: Vec::new(),
             content_offset: Point::new(1, 0),
@@ -228,6 +247,7 @@ impl TablePanel {
 
     pub fn update(&mut self, table: Table, state: Option<TableState>) {
         self.table = table;
+        self.table.set_int_format(self.int_format);
         self.relayout(state);
     }
 
@@ -405,6 +425,20 @@ impl TablePanel {
             PrevPage => self.cursor.y -= self.content_region.height(),
             LastCol => self.cursor.x = self.table.col_keys.len() as i32 - 1,
             FirstCol => self.cursor.x = 0,
+            HexSigned | HexTwosComplement => {
+                let format = if action == HexSigned {
+                    IntFormat::HexSigned
+                } else {
+                    IntFormat::HexTwosComplement
+                };
+                self.int_format = if self.int_format == format {
+                    IntFormat::Decimal
+                } else {
+                    format
+                };
+                self.table.set_int_format(self.int_format);
+                self.relayout(Some(self.state()));
+            }
             FullWidth => {
                 self.full_cell_width = !self.full_cell_width;
                 self.relayout(Some(self.state()));

@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
-use crate::json::{Num, dumps_str};
+use crate::json::{Hex, Num, dumps_str};
 use crate::point::Point;
 use crate::screen::{
     A_DIM, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED, COLOR_YELLOW,
@@ -244,9 +244,26 @@ fn integer_digits_of(v: i32) -> i32 {
     Num::int(v.abs().to_string()).integer_digits()
 }
 
+/// How integers in table cells are displayed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IntFormat {
+    #[default]
+    Decimal,
+    /// Sign followed by `0x` and the absolute value in hex, e.g. `-0x1f`.
+    HexSigned,
+    /// `0x` followed by the two's complement, sign-extended to a common width
+    /// for the whole column, e.g. `0xe1`.
+    HexTwosComplement,
+}
+
 /// Determines the layout of one table column and draws its cells.
 #[derive(Clone, Debug, PartialEq)]
 pub struct JsonCellFormatter {
+    pub int_format: IntFormat,
+    /// Width of the widest hex integer (0 if there are none).
+    pub hex_width: i32,
+    /// Number of digits for [`IntFormat::HexTwosComplement`].
+    pub hex_digits: usize,
     pub negative: bool,
     pub integer_width: i32,
     pub fraction_width: Option<i32>,
@@ -258,6 +275,39 @@ pub struct JsonCellFormatter {
 
 impl JsonCellFormatter {
     pub fn new<'a>(cells: impl IntoIterator<Item = &'a TableCell>, float_precision: i32) -> Self {
+        Self::build(
+            cells.into_iter().map(|c| (c, false)),
+            float_precision,
+            IntFormat::Decimal,
+        )
+    }
+
+    /// Formatter for a column whose integers are displayed in `int_format`.
+    /// The `header` is always displayed in decimal.
+    pub fn with_int_format<'a>(
+        header: &'a TableCell,
+        cells: impl IntoIterator<Item = &'a TableCell>,
+        float_precision: i32,
+        int_format: IntFormat,
+    ) -> Self {
+        Self::build(
+            std::iter::once((header, false)).chain(cells.into_iter().map(|c| (c, true))),
+            float_precision,
+            int_format,
+        )
+    }
+
+    /// `cells` are paired with whether integers in them use `int_format`.
+    fn build<'a>(
+        cells: impl Iterator<Item = (&'a TableCell, bool)>,
+        float_precision: i32,
+        int_format: IntFormat,
+    ) -> Self {
+        // For hex integers
+        let mut hex_width = 0;
+        let mut hex_digits = 0;
+        let mut hex_negative = false;
+
         // For string cells
         let mut min_width = 1;
         let mut full_width = 1;
@@ -268,8 +318,16 @@ impl JsonCellFormatter {
         let mut fraction_width: Option<i32> = None;
         let mut exponent_width = 2;
 
-        for cell in cells {
+        for (cell, use_int_format) in cells {
             match cell {
+                TableCell::Num(Num::Int(s))
+                    if use_int_format && int_format != IntFormat::Decimal =>
+                {
+                    let h = Hex::from_decimal(s);
+                    hex_negative |= h.negative;
+                    hex_width = hex_width.max(h.signed().len() as i32);
+                    hex_digits = hex_digits.max(h.twos_complement_digits());
+                }
                 TableCell::Str(c) => {
                     let len = c.len as i32;
                     full_width = full_width.max(len);
@@ -292,17 +350,29 @@ impl JsonCellFormatter {
             }
         }
 
+        if int_format == IntFormat::HexTwosComplement && hex_width > 0 {
+            hex_width = 2 + hex_digits as i32;
+            hex_negative = false;
+        }
+        // Truncated hex integers keep at least four digits: `-…cdef`
+        let hex_min_width = hex_width.min(5 + hex_negative as i32);
+
         let neg = negative as i32;
         let has_fraction = fraction_width.is_some() as i32;
         JsonCellFormatter {
+            int_format,
+            hex_width,
+            hex_digits,
             negative,
             integer_width,
             fraction_width,
             exponent_width,
             min_width: min_width
-                .max(neg + (integer_width + 2 * has_fraction).min(5 + exponent_width)),
+                .max(neg + (integer_width + 2 * has_fraction).min(5 + exponent_width))
+                .max(hex_min_width),
             width: full_width
-                .max(neg + integer_width + 1 + fraction_width.filter(|&w| w != 0).unwrap_or(-1)),
+                .max(neg + integer_width + 1 + fraction_width.filter(|&w| w != 0).unwrap_or(-1))
+                .max(hex_width),
             float_precision,
         }
     }
@@ -315,6 +385,8 @@ impl JsonCellFormatter {
         width.max(self.min_width)
     }
 
+    /// Draw `cell` at `pos`. Column headers (`force_left`) are left-aligned
+    /// and always use decimal integers.
     #[allow(clippy::too_many_arguments)]
     pub fn draw(
         &self,
@@ -337,6 +409,16 @@ impl JsonCellFormatter {
                 } else {
                     region.insstr(screen, pos, &c.s, a);
                 }
+            }
+            TableCell::Num(Num::Int(s)) if !force_left && self.int_format != IntFormat::Decimal => {
+                let s = self.format_hex(&Hex::from_decimal(s), width as usize);
+                let pad = width - s.chars().count() as i32;
+                region.insstr(
+                    screen,
+                    pos + Point::new(0, pad),
+                    &s,
+                    color_pair(COLOR_BLUE) | attr,
+                );
             }
             TableCell::Num(v) => {
                 let neg = self.negative as i32;
@@ -386,6 +468,23 @@ impl JsonCellFormatter {
     }
 }
 
+impl JsonCellFormatter {
+    /// Hex representation of an integer in this column, truncated on the
+    /// left (keeping the sign) if it is longer than `width`.
+    fn format_hex(&self, h: &Hex, width: usize) -> String {
+        let (sign, digits) = match self.int_format {
+            IntFormat::HexTwosComplement => ("", h.twos_complement(self.hex_digits)),
+            _ => (if h.negative { "-" } else { "" }, h.digits.clone()),
+        };
+        if sign.len() + 2 + digits.len() <= width {
+            format!("{sign}0x{digits}")
+        } else {
+            let keep = width.saturating_sub(sign.len() + 1).max(1);
+            format!("{sign}…{}", &digits[digits.len().saturating_sub(keep)..])
+        }
+    }
+}
+
 /// Tabular representation of a JSON value.
 #[derive(Clone, Debug, Default)]
 pub struct Table {
@@ -396,6 +495,27 @@ pub struct Table {
     pub col_headers: Vec<TableCell>,
     /// Formatter for the row headers, followed by one per column.
     pub col_formatters: Vec<JsonCellFormatter>,
+    pub float_precision: i32,
+    pub int_format: IntFormat,
+}
+
+impl Table {
+    /// Switch the display format of integers (except for row and column keys).
+    pub fn set_int_format(&mut self, int_format: IntFormat) {
+        if int_format == self.int_format {
+            return;
+        }
+        self.int_format = int_format;
+        self.col_formatters.truncate(1);
+        for (c, h) in self.col_keys.iter().zip(&self.col_headers) {
+            self.col_formatters.push(JsonCellFormatter::with_int_format(
+                h,
+                self.content.values().filter_map(|r| r.get(c)),
+                self.float_precision,
+                int_format,
+            ));
+        }
+    }
 }
 
 pub fn json_to_table(v: &Value, float_precision: i32) -> Table {
@@ -409,9 +529,11 @@ pub fn json_to_table(v: &Value, float_precision: i32) -> Table {
     let mut col_formatters = Vec::with_capacity(col_keys.len() + 1);
     col_formatters.push(JsonCellFormatter::new(&row_headers, float_precision));
     for (c, h) in col_keys.iter().zip(&col_headers) {
-        col_formatters.push(JsonCellFormatter::new(
-            std::iter::once(h).chain(content.values().filter_map(|r| r.get(c))),
+        col_formatters.push(JsonCellFormatter::with_int_format(
+            h,
+            content.values().filter_map(|r| r.get(c)),
             float_precision,
+            IntFormat::Decimal,
         ));
     }
 
@@ -422,5 +544,7 @@ pub fn json_to_table(v: &Value, float_precision: i32) -> Table {
         col_keys,
         col_headers,
         col_formatters,
+        float_precision,
+        int_format: IntFormat::Decimal,
     }
 }

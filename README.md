@@ -102,6 +102,8 @@ cargo install --path .
 | `k` | delete_col | Delete the selected column |
 | `m` | select_col | Enter the selected column |
 | `s` | sort_by_col | Sort rows by the selected column. Works only for arrays right now.  |
+| `x` | hex_signed | Toggle: display integers as sign + 0x + absolute value in hexadecimal |
+| `X` | hex_twos_complement | Toggle: display integers as 0x + two's complement in hexadecimal, sign-extended to a common width per column.  |
 
 ## Configuration
 
@@ -156,7 +158,6 @@ The hotkey tables above are checked by `cargo test` as well; regenerate them wit
 * Transpose `TablePanel` (without changing the underlying data)
 * Configurable number formatting
   * More precision for small numbers
-  * Hexadecimal integers
 * Raw view
 * Per-panel dirty flag
 * Status message animation (for pending jq process)

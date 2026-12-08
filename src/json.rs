@@ -72,6 +72,98 @@ impl Num {
     }
 }
 
+/// Hexadecimal digits (lowercase, without leading zeros) of a decimal digit string.
+fn decimal_to_hex(digits: &str) -> String {
+    if let Ok(v) = digits.parse::<u128>() {
+        return format!("{v:x}");
+    }
+    let mut dec: Vec<u32> = digits.bytes().map(|b| (b - b'0') as u32).collect();
+    let mut hex = Vec::new();
+    while !dec.is_empty() {
+        let mut rem = 0;
+        let mut quotient = Vec::with_capacity(dec.len());
+        for d in dec {
+            let cur = rem * 10 + d;
+            if !quotient.is_empty() || cur >= 16 {
+                quotient.push(cur / 16);
+            }
+            rem = cur % 16;
+        }
+        hex.push(char::from_digit(rem, 16).unwrap());
+        dec = quotient;
+    }
+    if hex.is_empty() {
+        hex.push('0');
+    }
+    hex.iter().rev().collect()
+}
+
+/// An integer in hexadecimal: sign and digits of its absolute value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Hex {
+    pub negative: bool,
+    /// Lowercase digits without leading zeros (`"0"` for zero).
+    pub digits: String,
+}
+
+impl Hex {
+    pub fn from_decimal(s: &str) -> Hex {
+        let (negative, digits) = match s.strip_prefix('-') {
+            Some(d) => (true, d),
+            None => (false, s),
+        };
+        let digits = decimal_to_hex(digits);
+        Hex {
+            negative: negative && digits != "0",
+            digits,
+        }
+    }
+
+    /// `-0x…` / `0x…` representation.
+    pub fn signed(&self) -> String {
+        format!("{}0x{}", if self.negative { "-" } else { "" }, self.digits)
+    }
+
+    /// Smallest number of hex digits that holds this value in two's complement.
+    pub fn twos_complement_digits(&self) -> usize {
+        let len = self.digits.len();
+        let lead = self.digits.as_bytes()[0];
+        let fits = if self.negative {
+            // -8·16^(len-1) is the smallest value with `len` digits
+            lead < b'8' || (lead == b'8' && self.digits[1..].bytes().all(|b| b == b'0'))
+        } else {
+            lead < b'8'
+        };
+        if fits { len } else { len + 1 }
+    }
+
+    /// Two's complement digits, sign-extended to `width` hex digits
+    /// (`width` must be at least [`Hex::twos_complement_digits`]).
+    pub fn twos_complement(&self, width: usize) -> String {
+        let pad = width.saturating_sub(self.digits.len());
+        if !self.negative {
+            return format!("{}{}", "0".repeat(pad), self.digits);
+        }
+        // Invert all digits of the (zero-padded) magnitude and add one.
+        let mut nibbles: Vec<u32> = std::iter::repeat_n(0, pad)
+            .chain(self.digits.chars().map(|c| c.to_digit(16).unwrap()))
+            .map(|d| 15 - d)
+            .collect();
+        for n in nibbles.iter_mut().rev() {
+            if *n == 15 {
+                *n = 0;
+            } else {
+                *n += 1;
+                break;
+            }
+        }
+        nibbles
+            .into_iter()
+            .map(|d| char::from_digit(d, 16).unwrap())
+            .collect()
+    }
+}
+
 fn format_exponent(mantissa: &str, exp: i64) -> String {
     format!(
         "{mantissa}e{}{:02}",
@@ -248,6 +340,46 @@ mod tests {
         assert_eq!(format_exp_decimal("12251", 2), "1.23e+04");
         assert_eq!(format_exp_decimal("-99999", 2), "-1.00e+05");
         assert_eq!(format_exp_decimal("7", 0), "7e+00");
+    }
+
+    #[test]
+    fn hex() {
+        let h = |s: &str| Hex::from_decimal(s);
+        assert_eq!(h("0").signed(), "0x0");
+        assert_eq!(h("255").signed(), "0xff");
+        assert_eq!(h("-1").signed(), "-0x1");
+        assert_eq!(h("18446744073709551616").signed(), "0x10000000000000000");
+        assert_eq!(h("-84438330008596001678").signed(), "-0x493d135c4f592338e");
+        assert_eq!(
+            h("-340282366920938463463374607431768211456").signed(),
+            "-0x100000000000000000000000000000000"
+        );
+        for (s, n) in [
+            ("0", 1),
+            ("1", 1),
+            ("7", 1),
+            ("8", 2),
+            ("15", 2),
+            ("255", 3),
+            ("-1", 1),
+            ("-8", 1),
+            ("-9", 2),
+            ("-128", 2),
+            ("-129", 3),
+            ("4096", 4),
+            ("-18446744073709551616", 17),
+        ] {
+            assert_eq!(h(s).twos_complement_digits(), n, "{s}");
+        }
+        assert_eq!(h("255").twos_complement(3), "0ff");
+        assert_eq!(h("-1").twos_complement(3), "fff");
+        assert_eq!(h("-128").twos_complement(2), "80");
+        assert_eq!(h("-129").twos_complement(3), "f7f");
+        assert_eq!(h("0").twos_complement(3), "000");
+        assert_eq!(
+            h("-18446744073709551616").twos_complement(17),
+            "f0000000000000000"
+        );
     }
 
     #[test]
