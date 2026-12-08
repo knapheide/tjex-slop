@@ -1,5 +1,6 @@
 use tjex::json_table::{
-    JsonCellFormatter, TableCell, TableKey, collect_keys, json_to_table, to_table_cell,
+    IntFormat, JsonCellFormatter, TableCell, TableKey, collect_keys, json_to_table,
+    key_to_table_cell, to_table_cell,
 };
 use tjex::point::Point;
 use tjex::screen::{Region, Screen};
@@ -87,6 +88,203 @@ fn column_formatter() {
         8,
     );
     check(6, &[&format!("996{}", "0".repeat(96))], &["1.0e+99"], 99, 7);
+}
+
+fn to_cells(data: &[&str]) -> Vec<TableCell> {
+    data.iter()
+        .map(|d| to_table_cell(&serde_json::from_str(d).unwrap()))
+        .collect()
+}
+
+fn hex_formatter(int_format: IntFormat, cells: &[TableCell]) -> JsonCellFormatter {
+    let header = key_to_table_cell(&TableKey::Undefined);
+    JsonCellFormatter::with_int_format(&header, cells, 8, int_format)
+}
+
+fn check_hex(
+    int_format: IntFormat,
+    max_width: i32,
+    data: &[&str],
+    expected: &[&str],
+    width: i32,
+    min_width: i32,
+) {
+    let cells = to_cells(data);
+    let formatter = hex_formatter(int_format, &cells);
+    let rendered: Vec<String> = cells
+        .iter()
+        .map(|c| cell_to_string(&formatter, c, Some(max_width)))
+        .collect();
+    assert_eq!(rendered, expected, "{int_format:?}, data: {data:?}");
+    assert_eq!(formatter.width, width, "width mismatch for {data:?}");
+    assert_eq!(
+        formatter.min_width, min_width,
+        "min_width mismatch for {data:?}"
+    );
+}
+
+#[test]
+fn hex_signed_formatter() {
+    use IntFormat::HexSigned as X;
+    check_hex(
+        X,
+        50,
+        &["0", "1", "255", "-1"],
+        &[" 0x0", " 0x1", "0xff", "-0x1"],
+        4,
+        4,
+    );
+    check_hex(X, 50, &["-128", "127"], &["-0x80", " 0x7f"], 5, 5);
+    check_hex(X, 50, &["0", "-0"], &["0x0", "0x0"], 3, 3);
+    // Beyond 64 bit
+    let p64 = pow2(64);
+    check_hex(X, 50, &[&p64], &["0x10000000000000000"], 19, 5);
+    check_hex(
+        X,
+        50,
+        &["-84438330008596001678"],
+        &["-0x493d135c4f592338e"],
+        20,
+        6,
+    );
+    // Narrow cells keep the sign and the lowest digits
+    check_hex(X, 6, &[&p64], &["…00000"], 19, 5);
+    check_hex(X, 6, &["-84438330008596001678"], &["-…338e"], 20, 6);
+    check_hex(X, 2, &["-84438330008596001678"], &["-…338e"], 20, 6);
+    check_hex(
+        X,
+        6,
+        &["-84438330008596001678", "7"],
+        &["-…338e", "   0x7"],
+        20,
+        6,
+    );
+}
+
+#[test]
+fn hex_twos_complement_formatter() {
+    use IntFormat::HexTwosComplement as X;
+    // Fewest digits that fit every value, always with a sign bit
+    check_hex(
+        X,
+        50,
+        &["0", "1", "255", "-1"],
+        &["0x000", "0x001", "0x0ff", "0xfff"],
+        5,
+        5,
+    );
+    check_hex(X, 50, &["-128", "127"], &["0x80", "0x7f"], 4, 4);
+    check_hex(X, 50, &["-129", "0"], &["0xf7f", "0x000"], 5, 5);
+    check_hex(X, 50, &["-1", "15"], &["0xff", "0x0f"], 4, 4);
+    check_hex(X, 50, &["-1"], &["0xf"], 3, 3);
+    check_hex(X, 50, &["-8"], &["0x8"], 3, 3);
+    check_hex(X, 50, &["8"], &["0x08"], 4, 4);
+    check_hex(
+        X,
+        50,
+        &["1", "16", "4096"],
+        &["0x0001", "0x0010", "0x1000"],
+        6,
+        5,
+    );
+    // Beyond 64 bit
+    let m64 = format!("-{}", pow2(64));
+    check_hex(
+        X,
+        50,
+        &[&m64, "0"],
+        &["0xf0000000000000000", "0x00000000000000000"],
+        19,
+        5,
+    );
+    // Narrow cells keep the lowest digits
+    check_hex(
+        X,
+        8,
+        &["-84438330008596001678", "-1"],
+        &["…a6dcc72", "…fffffff"],
+        19,
+        5,
+    );
+    check_hex(X, 2, &[&m64, "7"], &["…0000", "…0007"], 19, 5);
+}
+
+#[test]
+fn hex_mixed_with_floats() {
+    // Hex integers are right-aligned independently of the floats
+    check_hex(
+        IntFormat::HexSigned,
+        50,
+        &["1", "2.5", "-3"],
+        &["      0x1", "2.5000000", "     -0x3"],
+        9,
+        4,
+    );
+    check_hex(
+        IntFormat::HexTwosComplement,
+        50,
+        &["1", "-2.5", "-3"],
+        &["       0x1", "-2.5000000", "       0xd"],
+        10,
+        4,
+    );
+}
+
+#[test]
+fn hex_leaves_non_integers_unchanged() {
+    for data in [
+        &["1.0", "1e3", "-0.01"][..],
+        &["\"0x10\"", "\"255\"", "\"\""],
+        &["null", "true", "false", "[]", "[1]", "{}", "{\"a\": 1}"],
+    ] {
+        let cells = to_cells(data);
+        let decimal = JsonCellFormatter::new(&cells, 8);
+        for int_format in [IntFormat::HexSigned, IntFormat::HexTwosComplement] {
+            let hex = hex_formatter(int_format, &cells);
+            for max_width in [3, 50] {
+                for c in &cells {
+                    assert_eq!(
+                        cell_to_string(&hex, c, Some(max_width)),
+                        cell_to_string(&decimal, c, Some(max_width)),
+                        "{int_format:?}, data: {data:?}"
+                    );
+                }
+            }
+            assert_eq!(hex.width, decimal.width, "{data:?}");
+            assert_eq!(hex.min_width, decimal.min_width, "{data:?}");
+        }
+    }
+}
+
+#[test]
+fn hex_keeps_headers_decimal() {
+    for int_format in [IntFormat::HexSigned, IntFormat::HexTwosComplement] {
+        let header = key_to_table_cell(&TableKey::Int(255));
+        let cells = to_cells(&["1"]);
+        let formatter = JsonCellFormatter::with_int_format(&header, &cells, 8, int_format);
+        let mut screen = Screen::new(Point::new(1, 100));
+        let region = Region::new(Point::ZERO, screen.size());
+        formatter.draw(&header, &mut screen, &region, Point::ZERO, None, 0, true);
+        assert_eq!(screen.lines()[0].trim_end(), "255", "{int_format:?}");
+    }
+
+    // Row keys (array indices) stay decimal in the whole table
+    let value = serde_json::from_str("[[255, -1], [16, 7]]").unwrap();
+    let mut table = json_to_table(&value, 8);
+    for int_format in [IntFormat::HexSigned, IntFormat::HexTwosComplement] {
+        table.set_int_format(int_format);
+        assert_eq!(table.col_formatters[0].int_format, IntFormat::Decimal);
+        assert!(
+            table.col_formatters[1..]
+                .iter()
+                .all(|f| f.int_format == int_format)
+        );
+    }
+    table.set_int_format(IntFormat::Decimal);
+    assert_eq!(
+        table.col_formatters,
+        json_to_table(&value, 8).col_formatters
+    );
 }
 
 #[test]
