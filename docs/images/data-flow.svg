@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 400" width="940" height="400" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
+  <title>tjex data flow</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+    <marker id="arrow-red" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#b3261e"/>
+    </marker>
+  </defs>
+  <rect width="940" height="400" rx="8" fill="#ffffff"/>
+
+  <!-- UI thread group -->
+  <rect x="10" y="14" width="440" height="122" rx="8" fill="none" stroke="#9aa5b1" stroke-dasharray="5 4"/>
+  <text x="22" y="32" font-size="12" fill="#5f6b7a">UI thread (main loop)</text>
+  <!-- background group -->
+  <rect x="510" y="150" width="420" height="236" rx="8" fill="none" stroke="#9aa5b1" stroke-dasharray="5 4"/>
+  <text x="522" y="378" font-size="12" fill="#5f6b7a">background (one run at a time)</text>
+
+  <!-- boxes -->
+  <g stroke="#3b4a5a" stroke-width="1.5">
+    <rect x="30" y="50" width="140" height="70" rx="6" fill="#eef2f7"/>
+    <rect x="260" y="50" width="180" height="70" rx="6" fill="#e3effd"/>
+    <rect x="540" y="50" width="170" height="70" rx="6" fill="#e3effd"/>
+    <rect x="540" y="170" width="170" height="70" rx="6" fill="#e6f4ea"/>
+    <rect x="540" y="290" width="170" height="70" rx="6" fill="#fff4e0"/>
+    <rect x="790" y="290" width="120" height="70" rx="6" fill="#eef2f7"/>
+  </g>
+  <g text-anchor="middle" fill="#1f2933">
+    <text x="100" y="82" font-weight="600">Terminal</text>
+    <text x="100" y="101" font-size="12" fill="#5f6b7a">TerminalUi (crossterm)</text>
+    <text x="350" y="82" font-weight="600">Tjex</text>
+    <text x="350" y="101" font-size="12" fill="#5f6b7a">app.rs</text>
+    <text x="625" y="82" font-weight="600">Jq</text>
+    <text x="625" y="101" font-size="12" fill="#5f6b7a">jq.rs</text>
+    <text x="625" y="202" font-weight="600">Worker thread</text>
+    <text x="625" y="221" font-size="12" fill="#5f6b7a">run_jq + json_to_table</text>
+    <text x="625" y="322" font-weight="600">jq process</text>
+    <text x="625" y="341" font-size="12" fill="#5f6b7a">jq / jaq / gojq</text>
+    <text x="850" y="322" font-weight="600">Input files</text>
+    <text x="850" y="341" font-size="12" fill="#5f6b7a">incl. temp copies</text>
+  </g>
+
+  <!-- arrows -->
+  <g stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <line x1="170" y1="72" x2="258" y2="72"/>
+    <line x1="260" y1="100" x2="172" y2="100"/>
+    <line x1="440" y1="85" x2="538" y2="85"/>
+    <line x1="625" y1="120" x2="625" y2="168"/>
+    <line x1="600" y1="240" x2="600" y2="288"/>
+    <line x1="650" y1="290" x2="650" y2="242"/>
+    <polyline points="540,205 350,205 350,122"/>
+    <line x1="790" y1="335" x2="712" y2="335"/>
+  </g>
+  <polyline points="710,85 750,85 750,305 712,305" stroke="#b3261e" stroke-width="1.5" stroke-dasharray="5 4" fill="none" marker-end="url(#arrow-red)"/>
+
+  <!-- labels -->
+  <g font-size="12" fill="#1f2933">
+    <text x="214" y="66" text-anchor="middle">keys</text>
+    <text x="214" y="115" text-anchor="middle">Screen</text>
+    <text x="489" y="79" text-anchor="middle">prompt text</text>
+    <text x="633" y="148">spawns</text>
+    <text x="592" y="268" text-anchor="end">filter + stdin</text>
+    <text x="658" y="268">JSON (stdout)</text>
+    <text x="445" y="198" text-anchor="middle">JqResult (mpsc channel)</text>
+    <text x="751" y="352" text-anchor="middle">fed to stdin</text>
+    <text x="758" y="200" fill="#b3261e">kill on</text>
+    <text x="758" y="215" fill="#b3261e">prompt change</text>
+  </g>
+</svg>
