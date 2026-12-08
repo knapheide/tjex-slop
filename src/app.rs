@@ -125,7 +125,7 @@ pub struct Tjex {
     screen: Screen,
     screen_size: Point,
     table: TablePanel,
-    prompt_head: TextEditPanel,
+    prompt_head: TextPanel,
     prompt: TextEditPanel,
     status: TextPanel,
     status_detail: TextPanel,
@@ -153,7 +153,7 @@ impl Tjex {
             argv: Vec::new(),
             screen: Screen::default(),
             screen_size: Point::ZERO,
-            prompt_head: TextEditPanel::new("> "),
+            prompt_head: TextPanel::new("> ", false),
             prompt: TextEditPanel::new(command),
             status: TextPanel::new("", false),
             status_detail: TextPanel {
