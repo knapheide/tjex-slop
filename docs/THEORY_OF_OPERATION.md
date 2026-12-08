@@ -34,8 +34,8 @@ shape the whole design:
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
 | `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
-| `json.rs` | Number classification (`Num`), scientific notation, Python-compatible `dumps`. |
-| `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, table key bindings. |
+| `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
+| `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, table key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -187,7 +187,8 @@ Column order is: `Undefined` first, then string keys, then integer indices
 `Num` keeps integers as decimal strings (no precision loss for big ints) and
 parses anything with `.`/`e` as `f64`.
 
-Each column gets a `JsonCellFormatter`, computed once per table, which
+Each column gets a `JsonCellFormatter`, computed once per table (and again
+when the integer display format changes), which
 records the column's widest string, integer-part width, fraction width (up
 to `float_precision` significant digits), and whether any value is negative
 (including `-0.0`, which is drawn with a sign and needs room for it).
@@ -199,9 +200,33 @@ truncated with `…` at `max_cell_width` unless full-width mode (`l`) is on.
 Type placeholders and `true`/`false`/`null` are fixed-width and never
 truncated.
 
+### Hexadecimal integers
+
+`x` and `X` toggle the table-wide `IntFormat` held by `TablePanel`
+(pressing the active key again returns to `Decimal`). `Table::set_int_format`
+rebuilds the column formatters with `JsonCellFormatter::with_int_format`;
+`TablePanel::update` applies the current format to every new table, so it
+survives navigation and filter changes.
+
+* `HexSigned` (`x`): sign + `0x` + absolute value, e.g. `-0x1f`.
+* `HexTwosComplement` (`X`): `0x` + two's complement, sign-extended to the
+  fewest hex digits that hold every integer of the column as a signed
+  value (a sign bit is always reserved, so `255` needs `0x0ff`).
+
+`Hex` converts the decimal strings of `Num::Int` with a `u128` fast path and
+a digit-by-digit fallback, so arbitrarily large integers work. Only JSON
+integers (no `.`/`e`) are affected: floats, strings and keys keep their
+decimal layout, and the row-header formatter and column headers (drawn
+with `force_left`) always stay decimal. Hex integers are right-aligned at
+the column's edge, independently of the floats' decimal-point alignment.
+If one doesn't fit, it is truncated on the left, keeping the sign and the
+lowest digits (`-…338e`); `min_width` reserves room for at least four
+digits.
+
 ## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
 
-Table actions that don't change data (cursor movement, width changes) are
+Table actions that don't change data (cursor movement, width changes,
+integer display format) are
 handled locally by `TablePanel::do_action`. All others are handled in
 `Tjex::do_table` by rewriting the prompt:
 
@@ -325,7 +350,8 @@ tables (`hotkey_table`).
 
 * **Unit tests** live next to the code (selectors, number formatting,
   key names, kill ring, history, config round-trip).
-* **`tests/test_json_table.rs`** checks cell formatting and key ordering.
+* **`tests/test_json_table.rs`** checks cell formatting (decimal and
+  hexadecimal) and key ordering.
 * **Property-based tests** (`tests/proptest_*.rs`, using `proptest`, with
   shared generators in `tests/common/mod.rs`) check invariants over random
   inputs:
