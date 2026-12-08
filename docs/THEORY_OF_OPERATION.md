@@ -189,7 +189,8 @@ parses anything with `.`/`e` as `f64`.
 
 Each column gets a `JsonCellFormatter`, computed once per table, which
 records the column's widest string, integer-part width, fraction width (up
-to `float_precision` significant digits), and whether any value is negative.
+to `float_precision` significant digits), and whether any value is negative
+(including `-0.0`, which is drawn with a sign and needs room for it).
 When drawn, numbers in a column are aligned on the decimal point, with dim
 underlined padding marking leading space. If a number doesn't fit the
 column's width it falls back to scientific notation (`format_exp`, with a
@@ -240,7 +241,10 @@ the cursor to exactly where you were.
 ## 8. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
 
 `TextEditPanel` is a single-line editor over a `Vec<char>` with emacs
-bindings and horizontal scrolling.
+bindings and horizontal scrolling. The scroll offset is recomputed on every
+cursor move and on resize, so the cursor is always visible, even when the
+initial `--command` is longer than the prompt or the terminal narrows. The
+`> ` marker in front of it is a separate, static `TextPanel`.
 
 **Undo granularity.** Typed characters are not recorded individually.
 Snapshots are pushed to `History` only around "structural" edits (deletes,
@@ -263,7 +267,7 @@ outside them. Drawing uses curses `insstr`/`chgat` semantics, inherited from
 the original Python/curses implementation, so that layout logic could be
 ported unchanged.
 
-Layout (`Tjex::resize`), bottom-up:
+Layout (`Tjex::resize`):
 
 ![Screen layout: the table fills the screen, with pinned column headers along the top and row headers down the left; below it are an optional status-detail area for multi-line messages, the prompt line, and the status line.](images/screen-layout.svg)
 
@@ -322,6 +326,20 @@ tables (`hotkey_table`).
 * **Unit tests** live next to the code (selectors, number formatting,
   key names, kill ring, history, config round-trip).
 * **`tests/test_json_table.rs`** checks cell formatting and key ordering.
+* **Property-based tests** (`tests/proptest_*.rs`, using `proptest`, with
+  shared generators in `tests/common/mod.rs`) check invariants over random
+  inputs:
+  * `proptest_json.rs`: float repr and `dumps` round-trips, scientific
+    notation accuracy, `merge_keys` / `collect_keys` ordering, and that
+    `json_to_table` is complete and formatters respect column widths;
+  * `proptest_editor.rs`: the prompt editor against a simple reference
+    model, cursor visibility, kill/yank, and undo/redo of every edit;
+  * `proptest_jq.rs`: that the selectors and filters tjex generates are
+    valid and select the right thing when run through real jq (skipped if
+    jq is missing, unless `TJEX_REQUIRE_ALL_JQS` is set);
+  * `proptest_ui.rs`: key naming, that every bound function is reachable
+    from some key, that the table cursor stays visible, and that the whole
+    app survives random key sequences.
 * **`tests/integration_test.rs`** runs the real `Tjex` with a scripted
   `TestUi` against JSON case files in `tests/cases/integration_*.json`. Each
   case specifies a screen size, inputs, an optional config (e.g. a different
