@@ -53,13 +53,9 @@ fn swap(p: Point) -> Point {
 
 /// Top-left corner marker of the given width, pointing to where the keys of
 /// the outer level (the rows of the JSON value) are shown: `↓↓↓↓` above the
-/// row headers, or `───→` towards the column headers if transposed.
+/// row headers, or `→→→→` towards the column headers if transposed.
 pub fn outer_keys_arrow(width: usize, transposed: bool) -> String {
-    if transposed {
-        format!("{}→", "─".repeat(width.saturating_sub(1)))
-    } else {
-        "↓".repeat(width)
-    }
+    if transposed { "→" } else { "↓" }.repeat(width)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

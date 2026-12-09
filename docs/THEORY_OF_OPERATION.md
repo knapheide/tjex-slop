@@ -239,7 +239,7 @@ JSON value: `k` on a transposed table still deletes a data column, which is
 shown as a row.
 
 The top-left corner cell of the table is filled with an arrow pointing to
-the outer keys: `↓↓↓` (row headers) or `──→` (column headers, i.e.
+the outer keys: `↓↓↓` (row headers) or `→→→` (column headers, i.e.
 transposed).
 
 ## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
