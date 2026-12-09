@@ -1,0 +1,60 @@
+name: Claude implements new issues
+
+on:
+  issues:
+    types: [opened]
+
+# One run per issue; a second event for the same issue waits rather than racing.
+concurrency:
+  group: claude-issue-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  implement:
+    # This repository is public: only run for issues opened by people with
+    # write access, so strangers cannot spend credits or steer Claude.
+    if: contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Common Setup
+        uses: ./.github/actions/setup
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Or, to use an API key instead, replace the line above with:
+          # anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            ISSUE NUMBER: ${{ github.event.issue.number }}
+
+            Implement this GitHub issue and open a pull request for it.
+
+            1. Read the issue with `gh issue view ${{ github.event.issue.number }} --comments`.
+               If it is a question, unclear, or not something to implement in code,
+               post a short comment on the issue explaining why and stop.
+            2. Create a branch named `claude/issue-${{ github.event.issue.number }}` from `main`.
+            3. Implement the change, following the existing code style. Add or update tests where it makes sense.
+            4. Make sure these pass before committing:
+               - `cargo fmt --check`
+               - `cargo clippy --locked --all-targets -- -D warnings`
+               - `cargo test --locked`
+            5. Commit, push the branch, and open a pull request against `main` with
+               `gh pr create`. The body must include `Closes #${{ github.event.issue.number }}`
+               and a short summary of the change and how it was tested.
+            6. Comment on the issue with a link to the pull request.
+
+            Never push to `main` directly and never merge the pull request.
+          claude_args: |
+            --max-turns 60
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(gh pr view:*)"
