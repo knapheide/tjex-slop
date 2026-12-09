@@ -104,6 +104,7 @@ cargo install --path .
 | `s` | sort_by_col | Sort rows by the selected column. Works only for arrays right now.  |
 | `x` | hex_signed | Toggle: display integers as sign + 0x + absolute value in hexadecimal |
 | `X` | hex_twos_complement | Toggle: display integers as 0x + two's complement in hexadecimal, sign-extended to a common width per column.  |
+| `t` | transpose | Toggle: show the rows as columns and the columns as rows. Remembered per jq filter. The filter is not changed, and row and column actions still act on the rows and columns of the data.  |
 
 ## Configuration
 
@@ -155,7 +156,6 @@ The hotkey tables above are checked by `cargo test` as well; regenerate them wit
 ## TODO
 * Separate persistent command history for TextEditPanel
 * Multi-line cells
-* Transpose `TablePanel` (without changing the underlying data)
 * Configurable number formatting
   * More precision for small numbers
 * Raw view

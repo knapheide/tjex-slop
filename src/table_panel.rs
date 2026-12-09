@@ -4,29 +4,58 @@ use crate::bindings::KeyBindings;
 use crate::error::{Result, TjexError};
 use crate::json_table::{IntFormat, Table, TableKey};
 use crate::point::Point;
-use crate::screen::{A_BOLD, A_REVERSE, Region, Screen};
+use crate::screen::{A_BOLD, A_DIM, A_REVERSE, Region, Screen};
 
-/// Cursor position and scroll offset of a [`TablePanel`].
+/// Cursor position, scroll offset and orientation of a [`TablePanel`],
+/// remembered per jq filter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TableState {
+    /// Selected cell in data coordinates: `y` is the row of the JSON value,
+    /// `x` its column, whether or not the table is transposed.
     pub cursor: Point,
+    /// Scroll offset on screen (rows, characters).
     pub content_base: Point,
+    pub transposed: bool,
 }
 
 impl TableState {
+    /// Keep only the data row of the cursor (and the matching scroll offset).
     pub fn row_only(self) -> TableState {
         TableState {
             cursor: self.cursor.with_x(0),
-            content_base: self.content_base.with_x(0),
+            content_base: if self.transposed {
+                self.content_base.with_y(0)
+            } else {
+                self.content_base.with_x(0)
+            },
+            ..self
         }
     }
 
+    /// Keep only the data column of the cursor (and the matching scroll offset).
     pub fn col_only(self) -> TableState {
         TableState {
             cursor: self.cursor.with_y(0),
-            content_base: self.content_base.with_y(0),
+            content_base: if self.transposed {
+                self.content_base.with_x(0)
+            } else {
+                self.content_base.with_y(0)
+            },
+            ..self
         }
     }
+}
+
+/// Swap rows and columns of a position.
+fn swap(p: Point) -> Point {
+    Point::new(p.x, p.y)
+}
+
+/// Top-left corner marker of the given width, pointing to where the keys of
+/// the outer level (the rows of the JSON value) are shown: `↓↓↓↓` above the
+/// row headers, or `→→→→` towards the column headers if transposed.
+pub fn outer_keys_arrow(width: usize, transposed: bool) -> String {
+    if transposed { "→" } else { "↓" }.repeat(width)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +85,7 @@ pub enum TableAction {
     SortByCol,
     HexSigned,
     HexTwosComplement,
+    Transpose,
 }
 
 pub fn table_bindings() -> KeyBindings<TableAction> {
@@ -177,6 +207,16 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         ),
         HexTwosComplement,
     );
+    b.add(
+        &["t"],
+        "transpose",
+        Some(
+            "Toggle: show the rows as columns and the columns as rows.\n\
+             Remembered per jq filter. The filter is not changed, and row and\n\
+             column actions still act on the rows and columns of the data.\n",
+        ),
+        Transpose,
+    );
     b
 }
 
@@ -245,10 +285,25 @@ impl TablePanel {
         }
     }
 
+    /// Show a new (untransposed) table. Its orientation is taken from
+    /// `state`; without a state it is not transposed.
     pub fn update(&mut self, table: Table, state: Option<TableState>) {
         self.table = table;
         self.table.set_int_format(self.int_format);
+        if state.is_some_and(|s| s.transposed) {
+            self.table = self.table.transposed();
+        }
         self.relayout(state);
+    }
+
+    pub fn transposed(&self) -> bool {
+        self.table.transposed
+    }
+
+    /// Convert between screen and data coordinates (the conversion is its
+    /// own inverse).
+    fn to_data(&self, p: Point) -> Point {
+        if self.transposed() { swap(p) } else { p }
     }
 
     fn relayout(&mut self, state: Option<TableState>) {
@@ -267,7 +322,7 @@ impl TablePanel {
         self.resize(self.region);
         match state {
             Some(state) => {
-                self.cursor = state.cursor;
+                self.cursor = self.to_data(state.cursor);
                 self.content_region.offset = state.content_base;
                 self.clamp_cursor();
             }
@@ -281,8 +336,9 @@ impl TablePanel {
 
     pub fn state(&self) -> TableState {
         TableState {
-            cursor: self.cursor,
+            cursor: self.to_data(self.cursor),
             content_base: self.content_region.offset,
+            transposed: self.transposed(),
         }
     }
 
@@ -306,6 +362,18 @@ impl TablePanel {
         let cols = col_start..col_end.min(table.col_keys.len());
         let rows = (base.y.max(0) as usize)
             ..((base.y + self.content_region.height()).max(0) as usize).min(table.row_keys.len());
+
+        // Corner between the row and column headers.
+        let empty = table.row_keys.is_empty() || table.col_keys.is_empty();
+        if !empty && self.content_offset.y > 0 && self.content_offset.x > 1 {
+            let width = (self.content_offset.x - 1) as usize;
+            self.region.insstr(
+                screen,
+                Point::ZERO,
+                &outer_keys_arrow(width, self.transposed()),
+                A_DIM,
+            );
+        }
 
         for i in cols.clone() {
             table.col_formatters[i + 1].draw(
@@ -396,18 +464,26 @@ impl TablePanel {
         self.col_header_region.offset = self.content_region.offset.with_y(0);
     }
 
+    /// Key of the selected row of the data (a column on screen if transposed).
     pub fn row_key(&self) -> Result<&TableKey> {
-        self.table
-            .row_keys
-            .get(self.cursor.y as usize)
-            .ok_or_else(empty_table)
+        let cursor = self.to_data(self.cursor);
+        let keys = if self.transposed() {
+            &self.table.col_keys
+        } else {
+            &self.table.row_keys
+        };
+        keys.get(cursor.y as usize).ok_or_else(empty_table)
     }
 
+    /// Key of the selected column of the data (a row on screen if transposed).
     pub fn col_key(&self) -> Result<&TableKey> {
-        self.table
-            .col_keys
-            .get(self.cursor.x as usize)
-            .ok_or_else(empty_table)
+        let cursor = self.to_data(self.cursor);
+        let keys = if self.transposed() {
+            &self.table.row_keys
+        } else {
+            &self.table.col_keys
+        };
+        keys.get(cursor.x as usize).ok_or_else(empty_table)
     }
 
     /// Perform a table-local action. Returns `false` if `action` is not
@@ -438,6 +514,15 @@ impl TablePanel {
                 };
                 self.table.set_int_format(self.int_format);
                 self.relayout(Some(self.state()));
+            }
+            Transpose => {
+                // Keep the selected cell; scroll only as far as needed to show it.
+                let state = TableState {
+                    content_base: Point::ZERO,
+                    ..self.state()
+                };
+                self.table = self.table.transposed();
+                self.relayout(Some(state));
             }
             FullWidth => {
                 self.full_cell_width = !self.full_cell_width;

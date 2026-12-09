@@ -324,3 +324,96 @@ fn table_layout() {
     );
     assert_eq!(table.col_formatters.len(), 5);
 }
+
+#[test]
+fn transpose_swaps_keys_and_cells() {
+    let value = serde_json::from_str(r#"[{"a": 1, "b": "x"}, {"b": "y", "c": null}, 3]"#).unwrap();
+    let table = json_to_table(&value, 8);
+    let t = table.transposed();
+    assert!(!table.transposed);
+    assert!(t.transposed);
+    assert_eq!(t.row_keys, table.col_keys);
+    assert_eq!(t.col_keys, table.row_keys);
+    assert_eq!(t.row_headers, table.col_headers);
+    assert_eq!(t.col_headers, table.row_headers);
+    assert_eq!(t.col_formatters.len(), t.col_keys.len() + 1);
+    for r in &table.row_keys {
+        for c in &table.col_keys {
+            assert_eq!(
+                table.content.get(r).and_then(|row| row.get(c)),
+                t.content.get(c).and_then(|row| row.get(r)),
+                "cell {r:?} {c:?}"
+            );
+        }
+    }
+    // Missing cells stay missing.
+    let a = TableKey::Str("a".into());
+    assert!(t.content[&a].get(&TableKey::Int(1)).is_none());
+    assert!(t.content[&a].get(&TableKey::Int(2)).is_none());
+}
+
+#[test]
+fn transpose_twice_is_identity() {
+    for json in [
+        r#"[{"a": 1, "b": "x"}, {"b": "y", "c": null}, 3]"#,
+        r#"{"x": [1, -2.5], "y": {"z": 255}}"#,
+        "5",
+        "[]",
+        "{}",
+        "[[1, 2, 3]]",
+    ] {
+        let value = serde_json::from_str(json).unwrap();
+        let table = json_to_table(&value, 8);
+        let back = table.transposed().transposed();
+        assert!(!back.transposed);
+        assert_eq!(back.row_keys, table.row_keys, "{json}");
+        assert_eq!(back.col_keys, table.col_keys, "{json}");
+        assert_eq!(back.row_headers, table.row_headers, "{json}");
+        assert_eq!(back.col_headers, table.col_headers, "{json}");
+        assert_eq!(back.content, table.content, "{json}");
+        assert_eq!(back.col_formatters, table.col_formatters, "{json}");
+    }
+}
+
+#[test]
+fn transpose_formats_screen_columns() {
+    // Each data row becomes a column on screen and is formatted on its own:
+    // the numbers of row 0 are aligned with each other, not with row 1.
+    let value =
+        serde_json::from_str(r#"[{"a": 1, "b": 2.5}, {"a": 100000, "b": "text"}]"#).unwrap();
+    let t = json_to_table(&value, 8).transposed();
+    let col = |i: usize| &t.col_formatters[i + 1];
+    let a = TableKey::Str("a".into());
+    let b = TableKey::Str("b".into());
+    assert_eq!(
+        cell_to_string(col(0), &t.content[&a][&TableKey::Int(0)], None),
+        "1"
+    );
+    assert_eq!(
+        cell_to_string(col(0), &t.content[&b][&TableKey::Int(0)], None),
+        "2.5000000"
+    );
+    assert_eq!(
+        cell_to_string(col(1), &t.content[&a][&TableKey::Int(1)], None),
+        "100000"
+    );
+    assert_eq!(
+        cell_to_string(col(1), &t.content[&b][&TableKey::Int(1)], None),
+        "text"
+    );
+}
+
+#[test]
+fn transpose_and_int_format_commute() {
+    let value = serde_json::from_str(r#"[{"a": 255, "b": -1}, {"a": 16, "b": "s"}]"#).unwrap();
+    let table = json_to_table(&value, 8);
+    for format in [IntFormat::HexSigned, IntFormat::HexTwosComplement] {
+        let mut first_format = table.clone();
+        first_format.set_int_format(format);
+        let first_format = first_format.transposed();
+        let mut first_transpose = table.transposed();
+        first_transpose.set_int_format(format);
+        assert_eq!(first_format.col_formatters, first_transpose.col_formatters);
+        assert_eq!(first_format.int_format, format);
+    }
+}
