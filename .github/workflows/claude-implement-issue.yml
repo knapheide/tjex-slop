@@ -5,17 +5,23 @@ name: Claude plans and implements issues
 #   - Any other issue comment   -> Claude posts a revised plan.
 #   - A comment of `implement`  -> a fresh agent that sees only the issue text
 #                                  and the latest plan implements it and opens a PR.
-# Every run is a fresh Claude session; continuity lives in the issue thread.
+#   - Comment or review on a PR Claude opened (branch claude/issue-*)
+#                               -> a fresh agent addresses the feedback on that branch.
+# Every run is a fresh Claude session; continuity lives in the issue / PR thread.
 
 on:
   issues:
     types: [opened]
   issue_comment:
     types: [created]
+  # A review covers its line comments too (a lone line comment is a review),
+  # so pull_request_review_comment is not needed and would cause duplicate runs.
+  pull_request_review:
+    types: [submitted]
 
-# Runs for the same issue go one at a time, so each sees the previous reply.
+# Runs for the same issue or PR go one at a time, so each sees the previous reply.
 concurrency:
-  group: claude-issue-${{ github.event.issue.number }}
+  group: claude-issue-${{ github.event.issue.number || github.event.pull_request.number }}
   cancel-in-progress: false
 
 env:
@@ -24,27 +30,55 @@ env:
 jobs:
   route:
     # This repository is public: only react to people with write access,
-    # never to bots (including Claude itself), and never to PR comments.
+    # and never to bots (including Claude itself).
     if: >-
-      !github.event.issue.pull_request &&
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
-        github.event_name == 'issues' && github.event.issue.author_association || github.event.comment.author_association) &&
-      (github.event_name == 'issues' || github.event.comment.user.type != 'Bot')
+        github.event.comment.author_association || github.event.review.author_association || github.event.issue.author_association) &&
+      (github.event.comment.user.type || github.event.review.user.type || github.event.issue.user.type) != 'Bot'
     runs-on: ubuntu-latest
-    permissions: {}
+    permissions:
+      pull-requests: read
     outputs:
       mode: ${{ steps.route.outputs.mode }}
+      branch: ${{ steps.route.outputs.branch }}
     steps:
       - id: route
         env:
+          GH_TOKEN: ${{ github.token }}
           COMMENT: ${{ github.event.comment.body }}
+          IS_PR_COMMENT: ${{ github.event.issue.pull_request != null }}
+          PR_NUMBER: ${{ github.event.issue.number || github.event.pull_request.number }}
+          REVIEW_STATE: ${{ github.event.review.state }}
+          REVIEW_BODY: ${{ github.event.review.body }}
         run: |
-          normalized=$(printf '%s' "$COMMENT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
-          if [ "$GITHUB_EVENT_NAME" = "issue_comment" ] && [ "$normalized" = "implement" ]; then
-            echo "mode=implement" >> "$GITHUB_OUTPUT"
-          else
-            echo "mode=plan" >> "$GITHUB_OUTPUT"
-          fi
+          mode=none; branch=
+          pr_feedback() {
+            read -r branch head_repo < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER" \
+              --jq '.head.ref + " " + .head.repo.full_name')
+            # Only PRs Claude opened from this repository.
+            if [[ "$branch" == claude/issue-* && "$head_repo" == "$GITHUB_REPOSITORY" ]]; then
+              mode=feedback
+            fi
+          }
+          case "$GITHUB_EVENT_NAME" in
+            issues) mode=plan ;;
+            issue_comment)
+              if [ "$IS_PR_COMMENT" = "true" ]; then
+                pr_feedback
+              else
+                normalized=$(printf '%s' "$COMMENT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+                if [ "$normalized" = "implement" ]; then mode=implement; else mode=plan; fi
+              fi ;;
+            pull_request_review)
+              # A plain approval asks for nothing.
+              if [ "$REVIEW_STATE" = "approved" ] && [ -z "$(printf '%s' "$REVIEW_BODY" | tr -d '[:space:]')" ]; then
+                mode=none
+              else
+                pr_feedback
+              fi ;;
+          esac
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
 
   plan:
     needs: route
@@ -184,3 +218,57 @@ jobs:
             --max-turns 60
             --add-dir ${{ runner.temp }}/claude-context
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh issue comment:*)"
+
+  feedback:
+    needs: route
+    if: needs.route.outputs.mode == 'feedback'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.route.outputs.branch }}
+          fetch-depth: 0
+
+      - name: Common Setup
+        uses: ./.github/actions/setup
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Or, to use an API key instead, replace the line above with:
+          # anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PULL REQUEST: ${{ github.event.issue.number || github.event.pull_request.number }}
+            BRANCH: ${{ needs.route.outputs.branch }} (already checked out)
+            TRIGGERED BY: ${{ github.event_name == 'pull_request_review' && format('review {0}', github.event.review.id) || format('comment {0}', github.event.comment.id) }}
+
+            You opened this pull request. A maintainer has left feedback on it; address it.
+
+            1. Read the pull request, its conversation and the linked issue:
+               - `gh pr view <PR> --comments`
+               - `gh pr diff <PR>`
+               - line comments: `gh api repos/${{ github.repository }}/pulls/<PR>/comments`
+               - reviews: `gh api repos/${{ github.repository }}/pulls/<PR>/reviews`
+               - the linked issue: `gh issue view <N>`
+            2. Focus on the feedback that triggered this run (see TRIGGERED BY). Use older
+               comments as context, and don't redo changes that were already made.
+            3. If the feedback is only a question, answer it in a PR comment and stop.
+               If it asks for changes, make them on this branch, following the existing code style.
+            4. Make sure these pass before committing:
+               - `cargo fmt --check`
+               - `cargo clippy --locked --all-targets -- -D warnings`
+               - `cargo test --locked`
+            5. Commit and `git push origin HEAD`. Never force-push, never push to `main`,
+               never merge.
+            6. Reply on the pull request with `gh pr comment` summarising what you changed
+               (or why you didn't change something).
+          claude_args: |
+            --max-turns 60
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh api repos/${{ github.repository }}/pulls/:*)"
