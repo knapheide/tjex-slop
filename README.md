@@ -14,7 +14,6 @@ If no file is given, `tjex` will try to read json from stdin.
 You will start out in the table panel.
 Use the arrow keys to navigate around the table and press `<return>` to descend into the currently selected cell.
 The prompt at the bottom will update to show the current path.
-The arrow in the top-left corner points to the keys of the outermost level: `↓↓↓` when they are the row headers, `──→` when they are the column headers (after transposing with `t`).
 Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarchy.
 
 `M-o` switches between the table panel and the jq prompt.
