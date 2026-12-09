@@ -22,4 +22,10 @@ Sleep 1
 Right
 Sleep 1
 Type "s"
-Sleep 4
+Sleep 2
+Type "t"
+Sleep 2
+Right@200ms 3
+Sleep 1
+Type "t"
+Sleep 3
