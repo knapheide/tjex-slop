@@ -1,19 +1,105 @@
-name: Claude implements new issues
+name: Claude plans and implements issues
+
+# Flow:
+#   - New issue                 -> Claude posts an implementation plan.
+#   - Any other issue comment   -> Claude posts a revised plan.
+#   - A comment of `implement`  -> a fresh agent that sees only the issue text
+#                                  and the latest plan implements it and opens a PR.
+# Every run is a fresh Claude session; continuity lives in the issue thread.
 
 on:
   issues:
     types: [opened]
+  issue_comment:
+    types: [created]
 
-# One run per issue; a second event for the same issue waits rather than racing.
+# Runs for the same issue go one at a time, so each sees the previous reply.
 concurrency:
   group: claude-issue-${{ github.event.issue.number }}
   cancel-in-progress: false
 
+env:
+  PLAN_MARKER: "<!-- claude-plan -->"
+
 jobs:
+  route:
+    # This repository is public: only react to people with write access,
+    # never to bots (including Claude itself), and never to PR comments.
+    if: >-
+      !github.event.issue.pull_request &&
+      contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+        github.event_name == 'issues' && github.event.issue.author_association || github.event.comment.author_association) &&
+      (github.event_name == 'issues' || github.event.comment.user.type != 'Bot')
+    runs-on: ubuntu-latest
+    permissions: {}
+    outputs:
+      mode: ${{ steps.route.outputs.mode }}
+    steps:
+      - id: route
+        env:
+          COMMENT: ${{ github.event.comment.body }}
+        run: |
+          normalized=$(printf '%s' "$COMMENT" | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')
+          if [ "$GITHUB_EVENT_NAME" = "issue_comment" ] && [ "$normalized" = "implement" ]; then
+            echo "mode=implement" >> "$GITHUB_OUTPUT"
+          else
+            echo "mode=plan" >> "$GITHUB_OUTPUT"
+          fi
+
+  plan:
+    needs: route
+    if: needs.route.outputs.mode == 'plan'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Or, to use an API key instead, replace the line above with:
+          # anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            ISSUE NUMBER: ${{ github.event.issue.number }}
+
+            You are planning, not implementing. Do not modify any file in the repository.
+
+            1. Read the issue and its whole discussion with
+               `gh issue view ${{ github.event.issue.number }} --comments`.
+               Earlier comments starting with `${{ env.PLAN_MARKER }}` are your previous plans;
+               later comments are feedback on them.
+            2. Explore the code as needed.
+            3. Write a concise implementation plan in GitHub Markdown to the file
+               `${{ runner.temp }}/plan.md`. Include: the approach, the files to change,
+               the tests to add or update, and any open questions. If this is a revision,
+               produce the complete updated plan (not a diff) and say briefly what changed.
+               If the latest comment is only a question, answer it at the top and still
+               include the complete current plan.
+               If the issue is not something to implement in code, say so instead of a plan.
+            4. End the plan with: "Reply `implement` to have this plan implemented."
+          claude_args: |
+            --max-turns 40
+            --add-dir ${{ runner.temp }}
+            --allowedTools "Read,Glob,Grep,Write,Bash(gh issue view:*)"
+
+      - name: Post plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          PLAN_FILE: ${{ runner.temp }}/plan.md
+        run: |
+          test -s "$PLAN_FILE" || { echo "Claude did not write a plan"; exit 1; }
+          { echo "$PLAN_MARKER"; echo; cat "$PLAN_FILE"; } > "$RUNNER_TEMP/comment.md"
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/comment.md"
+
   implement:
-    # This repository is public: only run for issues opened by people with
-    # write access, so strangers cannot spend credits or steer Claude.
-    if: contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.issue.author_association)
+    needs: route
+    if: needs.route.outputs.mode == 'implement'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -26,10 +112,48 @@ jobs:
         with:
           fetch-depth: 0
 
+      # The implementing agent sees only the issue text and the latest plan,
+      # not the discussion that led to it.
+      - name: Collect issue and latest plan
+        id: context
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+          DIR: ${{ runner.temp }}/claude-context
+        run: |
+          mkdir -p "$DIR"
+          gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE" \
+            --jq '"# " + .title + "\n\n" + (.body // "")' > "$DIR/issue.md"
+          page=1; : > "$DIR/plan.md"
+          while :; do
+            batch=$(gh api "repos/$GITHUB_REPOSITORY/issues/$ISSUE/comments?per_page=100&page=$page")
+            [ "$(jq length <<<"$batch")" -eq 0 ] && break
+            latest=$(jq -r --arg m "$PLAN_MARKER" \
+              '[.[] | select(.user.type == "Bot" and (.body | startswith($m)))] | last | .body // empty' <<<"$batch")
+            [ -n "$latest" ] && printf '%s\n' "$latest" > "$DIR/plan.md"
+            page=$((page + 1))
+          done
+          if [ -s "$DIR/plan.md" ]; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: No plan to implement
+        if: steps.context.outputs.found != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" \
+            --body "There is no plan on this issue yet, so there is nothing to implement. Comment on the issue to get one."
+
       - name: Common Setup
+        if: steps.context.outputs.found == 'true'
         uses: ./.github/actions/setup
 
       - uses: anthropics/claude-code-action@v1
+        if: steps.context.outputs.found == 'true'
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # Or, to use an API key instead, replace the line above with:
@@ -38,23 +162,25 @@ jobs:
             REPO: ${{ github.repository }}
             ISSUE NUMBER: ${{ github.event.issue.number }}
 
-            Implement this GitHub issue and open a pull request for it.
+            Implement the approved plan for this issue and open a pull request.
+            The issue text is in `${{ runner.temp }}/claude-context/issue.md` and the
+            approved plan is in `${{ runner.temp }}/claude-context/plan.md`. Follow the plan;
+            if something in it turns out to be wrong, make the smallest sensible deviation
+            and explain it in the pull request.
 
-            1. Read the issue with `gh issue view ${{ github.event.issue.number }} --comments`.
-               If it is a question, unclear, or not something to implement in code,
-               post a short comment on the issue explaining why and stop.
-            2. Create a branch named `claude/issue-${{ github.event.issue.number }}` from `main`.
-            3. Implement the change, following the existing code style. Add or update tests where it makes sense.
-            4. Make sure these pass before committing:
+            1. Create a branch named `claude/issue-${{ github.event.issue.number }}` from `main`.
+            2. Implement the change, following the existing code style.
+            3. Make sure these pass before committing:
                - `cargo fmt --check`
                - `cargo clippy --locked --all-targets -- -D warnings`
                - `cargo test --locked`
-            5. Commit, push the branch, and open a pull request against `main` with
-               `gh pr create`. The body must include `Closes #${{ github.event.issue.number }}`
-               and a short summary of the change and how it was tested.
-            6. Comment on the issue with a link to the pull request.
+            4. Commit, push the branch, and open a pull request against `main` with
+               `gh pr create`. The body must include `Closes #${{ github.event.issue.number }}`,
+               a short summary of the change, any deviations from the plan, and how it was tested.
+            5. Comment on the issue with a link to the pull request.
 
             Never push to `main` directly and never merge the pull request.
           claude_args: |
             --max-turns 60
-            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh issue view:*),Bash(gh issue comment:*),Bash(gh pr create:*),Bash(gh pr view:*)"
+            --add-dir ${{ runner.temp }}/claude-context
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh pr create:*),Bash(gh pr view:*),Bash(gh issue comment:*)"
