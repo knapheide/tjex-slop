@@ -51,10 +51,16 @@ fn swap(p: Point) -> Point {
     Point::new(p.x, p.y)
 }
 
-/// Top-left corner marker pointing to where the keys of the outer level
-/// (the rows of the JSON value) are shown.
-pub const OUTER_KEYS_DOWN: &str = "↓";
-pub const OUTER_KEYS_RIGHT: &str = "→";
+/// Top-left corner marker of the given width, pointing to where the keys of
+/// the outer level (the rows of the JSON value) are shown: `↓↓↓↓` above the
+/// row headers, or `───→` towards the column headers if transposed.
+pub fn outer_keys_arrow(width: usize, transposed: bool) -> String {
+    if transposed {
+        format!("{}→", "─".repeat(width.saturating_sub(1)))
+    } else {
+        "↓".repeat(width)
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TableAction {
@@ -364,15 +370,11 @@ impl TablePanel {
         // Corner between the row and column headers.
         let empty = table.row_keys.is_empty() || table.col_keys.is_empty();
         if !empty && self.content_offset.y > 0 && self.content_offset.x > 1 {
-            let arrow = if self.transposed() {
-                OUTER_KEYS_RIGHT
-            } else {
-                OUTER_KEYS_DOWN
-            };
+            let width = (self.content_offset.x - 1) as usize;
             self.region.insstr(
                 screen,
-                Point::new(0, self.content_offset.x - 2),
-                arrow,
+                Point::ZERO,
+                &outer_keys_arrow(width, self.transposed()),
                 A_DIM,
             );
         }
