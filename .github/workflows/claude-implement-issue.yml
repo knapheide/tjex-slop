@@ -7,6 +7,9 @@ name: Claude plans and implements issues
 #                                  and the latest plan implements it and opens a PR.
 #   - Comment or review on a PR Claude opened (branch claude/issue-*)
 #                               -> a fresh agent addresses the feedback on that branch.
+#   - Basic Tests fail on a claude/issue-* PR
+#                               -> a fresh agent fixes them (at most 3 attempts in a row
+#                                  without maintainer feedback in between).
 # Every run is a fresh Claude session; continuity lives in the issue / PR thread.
 
 on:
@@ -18,14 +21,22 @@ on:
   # so pull_request_review_comment is not needed and would cause duplicate runs.
   pull_request_review:
     types: [submitted]
+  # Note: workflow_run only fires for workflow files on the default branch,
+  # so CI fixing starts working once this file is merged.
+  workflow_run:
+    workflows: ["Basic Tests"]
+    types: [completed]
 
 # Runs for the same issue or PR go one at a time, so each sees the previous reply.
 concurrency:
-  group: claude-issue-${{ github.event.issue.number || github.event.pull_request.number }}
+  group: claude-issue-${{ github.event.issue.number || github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
   cancel-in-progress: false
 
 env:
   PLAN_MARKER: "<!-- claude-plan -->"
+  CI_FIX_MARKER: "<!-- claude-ci-fix -->"
+  CI_GIVE_UP_MARKER: "<!-- claude-ci-give-up -->"
+  MAX_CI_FIX_ATTEMPTS: "3"
 
 jobs:
   route:
@@ -272,3 +283,118 @@ jobs:
           claude_args: |
             --max-turns 60
             --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*),Bash(gh issue view:*),Bash(gh api repos/${{ github.repository }}/pulls/:*)"
+
+  ci-fix:
+    # Failed Basic Tests on a PR Claude opened from this repository.
+    if: >-
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      startsWith(github.event.workflow_run.head_branch, 'claude/issue-') &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_branch }}
+          fetch-depth: 0
+
+      - name: Check whether to attempt a fix
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          skip() { echo "$1"; echo "go=false" >> "$GITHUB_OUTPUT"; exit 0; }
+          [ -n "$PR" ] || skip "No pull request for this run."
+          # A newer push will get its own test run; don't fix stale results.
+          [ "$(git rev-parse HEAD)" = "$HEAD_SHA" ] || skip "Branch has moved on since this run."
+
+          comments=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR/comments?per_page=100")
+          reviews=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/reviews?per_page=100")
+          # Attempts count since the latest maintainer comment or review,
+          # so feedback from you gives Claude a fresh set of attempts.
+          last_human=$(jq -rn --argjson c "$comments" --argjson r "$reviews" '
+            [ ($c[] | select(.user.type != "Bot") | .created_at),
+              ($r[] | select(.user.type != "Bot") | .submitted_at) ] | max // ""')
+          count() {
+            jq --arg m "$1" --arg t "$last_human" \
+              '[.[] | select(.user.type == "Bot" and (.body | startswith($m)) and .created_at > $t)] | length' <<<"$comments"
+          }
+          attempts=$(count "$CI_FIX_MARKER")
+          given_up=$(count "$CI_GIVE_UP_MARKER")
+          echo "attempt=$((attempts + 1))" >> "$GITHUB_OUTPUT"
+          if [ "$attempts" -ge "$MAX_CI_FIX_ATTEMPTS" ]; then
+            if [ "$given_up" -eq 0 ]; then
+              printf '%s\n\nThe checks are still failing after %s automatic fix attempts, so I am stopping here. Leave a comment or review on this PR to have me try again with your guidance.\n' \
+                "$CI_GIVE_UP_MARKER" "$MAX_CI_FIX_ATTEMPTS" > "$RUNNER_TEMP/give-up.md"
+              gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/give-up.md"
+            fi
+            skip "Attempt limit reached."
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: Common Setup
+        if: steps.check.outputs.go == 'true'
+        uses: ./.github/actions/setup
+
+      - uses: anthropics/claude-code-action@v1
+        if: steps.check.outputs.go == 'true'
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Or, to use an API key instead, replace the line above with:
+          # anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            REPO: ${{ github.repository }}
+            PULL REQUEST: ${{ github.event.workflow_run.pull_requests[0].number }}
+            BRANCH: ${{ github.event.workflow_run.head_branch }} (already checked out)
+            FAILED RUN: ${{ github.event.workflow_run.id }}
+            ATTEMPT: ${{ steps.check.outputs.attempt }} of ${{ env.MAX_CI_FIX_ATTEMPTS }}
+
+            You opened this pull request and its "Basic Tests" checks failed. Fix them.
+
+            1. Read the failure: `gh run view ${{ github.event.workflow_run.id }} --log-failed`.
+               For context see `gh pr view <PR> --comments` and `gh pr diff <PR>`.
+            2. Find the cause and fix it on this branch. Fix the code, not the tests,
+               unless the test itself is wrong; never skip, disable or delete tests.
+               If the failure is clearly unrelated to this PR (e.g. a flaky test or an
+               infrastructure problem), change nothing and explain why.
+            3. Make sure these pass before committing:
+               - `cargo fmt --check`
+               - `cargo clippy --locked --all-targets -- -D warnings`
+               - `cargo test --locked`
+            4. Commit and `git push origin HEAD`. Never force-push, never push to `main`,
+               never merge.
+            5. Write a short summary in GitHub Markdown of what failed and what you changed
+               (or why you changed nothing) to `${{ runner.temp }}/ci-fix.md`.
+          claude_args: |
+            --max-turns 60
+            --add-dir ${{ runner.temp }}
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(cargo:*),Bash(git:*),Bash(gh run view:*),Bash(gh pr view:*),Bash(gh pr diff:*)"
+
+      # Posted by the workflow (not Claude) so the attempt counter is reliable.
+      - name: Report attempt
+        if: always() && steps.check.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.workflow_run.pull_requests[0].number }}
+          ATTEMPT: ${{ steps.check.outputs.attempt }}
+          SUMMARY_FILE: ${{ runner.temp }}/ci-fix.md
+        run: |
+          {
+            echo "$CI_FIX_MARKER"
+            echo
+            echo "**Automatic CI fix, attempt $ATTEMPT of $MAX_CI_FIX_ATTEMPTS**"
+            echo
+            if [ -s "$SUMMARY_FILE" ]; then cat "$SUMMARY_FILE"; else echo "Claude did not finish this attempt; see the workflow run for details."; fi
+          } > "$RUNNER_TEMP/report.md"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/report.md"
