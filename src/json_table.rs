@@ -411,14 +411,24 @@ impl JsonCellFormatter {
                 }
             }
             TableCell::Num(Num::Int(s)) if !force_left && self.int_format != IntFormat::Decimal => {
+                // Right-aligned within the column's hex width, like decimal
+                // integers within their integer width.
                 let s = self.format_hex(&Hex::from_decimal(s), width as usize);
-                let pad = width - s.chars().count() as i32;
+                let pad = self.hex_width.min(width) - s.chars().count() as i32;
                 region.insstr(
                     screen,
                     pos + Point::new(0, pad),
                     &s,
                     color_pair(COLOR_BLUE) | attr,
                 );
+                if pad > 1 {
+                    region.chgat(
+                        screen,
+                        pos,
+                        pad - 1,
+                        color_pair(COLOR_BLUE) | A_DIM | A_UNDERLINE | attr,
+                    );
+                }
             }
             TableCell::Num(v) => {
                 let neg = self.negative as i32;

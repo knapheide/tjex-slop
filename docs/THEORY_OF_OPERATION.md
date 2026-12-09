@@ -217,8 +217,11 @@ survives navigation and filter changes.
 a digit-by-digit fallback, so arbitrarily large integers work. Only JSON
 integers (no `.`/`e`) are affected: floats, strings and keys keep their
 decimal layout, and the row-header formatter and column headers (drawn
-with `force_left`) always stay decimal. Hex integers are right-aligned at
-the column's edge, independently of the floats' decimal-point alignment.
+with `force_left`) always stay decimal. Hex integers are drawn like decimal
+integers: right-aligned within the column's widest hex integer
+(`hex_width`) from its left edge, with dim underlined padding. That width is
+independent of the decimal values, so floats and decimal integers in the
+same column keep their own alignment.
 If one doesn't fit, it is truncated on the left, keeping the sign and the
 lowest digits (`-…338e`); `min_width` reserves room for at least four
 digits.
