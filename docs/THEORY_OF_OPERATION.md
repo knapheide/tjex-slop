@@ -35,7 +35,7 @@ shape the whole design:
 | `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
-| `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, table key bindings. |
+| `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -223,10 +223,28 @@ If one doesn't fit, it is truncated on the left, keeping the sign and the
 lowest digits (`-…338e`); `min_width` reserves room for at least four
 digits.
 
+### Transposing
+
+`t` swaps rows and columns on screen. `Table::transposed` builds a new
+`Table` whose `content` is indexed by the old column keys first, swaps keys
+and headers, and rebuilds the column formatters for the new screen columns
+(so number alignment and hex widths are per screen column). It flips
+`Table::transposed`; transposing twice gives back the original table.
+jq is not re-run and the prompt is not changed.
+
+`TablePanel::cursor` is in screen coordinates, but `row_key`, `col_key` and
+`TableState::cursor` are in data coordinates. Every action in
+`Tjex::do_table` therefore keeps acting on the rows and columns of the
+JSON value: `k` on a transposed table still deletes a data column, which is
+shown as a row.
+
+The top-left corner of the table shows `↓` (outer keys are the row headers)
+or `→` (outer keys are the column headers, i.e. transposed).
+
 ## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
 
 Table actions that don't change data (cursor movement, width changes,
-integer display format) are
+integer display format, transposing) are
 handled locally by `TablePanel::do_action`. All others are handled in
 `Tjex::do_table` by rewriting the prompt:
 
@@ -255,8 +273,12 @@ synchronously and copies the result (raw if it is a string).
 
 ### Cursor memory
 
-`table_cursor_history` maps a prompt string to the `TableState` (cursor +
-scroll offset) last seen for it. When a new table arrives, the outgoing
+`table_cursor_history` maps a prompt string to the `TableState` (cursor in
+data coordinates, scroll offset, and whether the table is transposed) last
+seen for it. Transposing therefore sticks to a filter: a new filter starts
+untransposed, and returning to a filter (e.g. with `ESC`) restores its
+orientation. Actions that pre-seed the state also carry the orientation
+over to the filter they create. When a new table arrives, the outgoing
 state is stored under the old command, and the incoming command's saved
 state, if any, is restored. Additionally, transformation actions pre-seed
 the state for the new prompt (e.g. `select_col` keeps the row, `sort_by_col`

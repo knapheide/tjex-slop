@@ -497,24 +497,73 @@ pub struct Table {
     pub col_formatters: Vec<JsonCellFormatter>,
     pub float_precision: i32,
     pub int_format: IntFormat,
+    /// True if rows and columns are swapped relative to the JSON value:
+    /// `content` is then indexed by the value's column keys first.
+    pub transposed: bool,
 }
 
 impl Table {
+    /// Formatter for the row headers, followed by one per column.
+    fn build_formatters(&mut self) {
+        let mut formatters = Vec::with_capacity(self.col_keys.len() + 1);
+        formatters.push(JsonCellFormatter::new(
+            &self.row_headers,
+            self.float_precision,
+        ));
+        for (c, h) in self.col_keys.iter().zip(&self.col_headers) {
+            formatters.push(JsonCellFormatter::with_int_format(
+                h,
+                self.content.values().filter_map(|r| r.get(c)),
+                self.float_precision,
+                self.int_format,
+            ));
+        }
+        self.col_formatters = formatters;
+    }
+
     /// Switch the display format of integers (except for row and column keys).
     pub fn set_int_format(&mut self, int_format: IntFormat) {
         if int_format == self.int_format {
             return;
         }
         self.int_format = int_format;
-        self.col_formatters.truncate(1);
-        for (c, h) in self.col_keys.iter().zip(&self.col_headers) {
-            self.col_formatters.push(JsonCellFormatter::with_int_format(
-                h,
-                self.content.values().filter_map(|r| r.get(c)),
-                self.float_precision,
-                int_format,
-            ));
+        self.build_formatters();
+    }
+
+    /// The same cells with rows and columns swapped: the cell at
+    /// (row `r`, column `c`) is at (row `c`, column `r`) in the result.
+    /// Column formatters are rebuilt for the new columns.
+    /// Transposing twice gives back the original table.
+    pub fn transposed(&self) -> Table {
+        let mut content: TableContent = self
+            .col_keys
+            .iter()
+            .map(|c| (c.clone(), TableRow::new()))
+            .collect();
+        for r in &self.row_keys {
+            let Some(row) = self.content.get(r) else {
+                continue;
+            };
+            for (c, cell) in row {
+                content
+                    .entry(c.clone())
+                    .or_default()
+                    .insert(r.clone(), cell.clone());
+            }
         }
+        let mut table = Table {
+            content,
+            row_keys: self.col_keys.clone(),
+            row_headers: self.col_headers.clone(),
+            col_keys: self.row_keys.clone(),
+            col_headers: self.row_headers.clone(),
+            col_formatters: Vec::new(),
+            float_precision: self.float_precision,
+            int_format: self.int_format,
+            transposed: !self.transposed,
+        };
+        table.build_formatters();
+        table
     }
 }
 
@@ -526,25 +575,17 @@ pub fn json_to_table(v: &Value, float_precision: i32) -> Table {
     let col_keys = collect_keys(content.values().map(|r| r.keys()));
     let col_headers: Vec<TableCell> = col_keys.iter().map(key_to_table_cell).collect();
 
-    let mut col_formatters = Vec::with_capacity(col_keys.len() + 1);
-    col_formatters.push(JsonCellFormatter::new(&row_headers, float_precision));
-    for (c, h) in col_keys.iter().zip(&col_headers) {
-        col_formatters.push(JsonCellFormatter::with_int_format(
-            h,
-            content.values().filter_map(|r| r.get(c)),
-            float_precision,
-            IntFormat::Decimal,
-        ));
-    }
-
-    Table {
+    let mut table = Table {
         content,
         row_keys,
         row_headers,
         col_keys,
         col_headers,
-        col_formatters,
+        col_formatters: Vec::new(),
         float_precision,
         int_format: IntFormat::Decimal,
-    }
+        transposed: false,
+    };
+    table.build_formatters();
+    table
 }

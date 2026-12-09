@@ -1,0 +1,261 @@
+{
+  "description": "t transposes the view without changing the filter. Keys act on the data's rows and columns.\nThe orientation is remembered per jq filter; the top-left arrow points to the outer keys.",
+  "screen_shape": [
+    10,
+    50
+  ],
+  "inputs": [
+    [
+      [
+        {
+          "name": "a",
+          "n": 1,
+          "x": true
+        },
+        {
+          "name": "bb",
+          "n": -20
+        },
+        {
+          "name": "c",
+          "n": 300,
+          "x": false
+        }
+      ]
+    ]
+  ],
+  "commands": [
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓     name n    x                                 ",
+        "0 {…} a       1 true                              ",
+        "1 {…} bb    -20                                   ",
+        "2 {…} c     300 false                             ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "   → 0    1   2                                   ",
+        "     {…}  {…} {…}                                 ",
+        "name a    bb  c                                   ",
+        "n    1    -20 300                                 ",
+        "x    true     false                               ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "f"
+    },
+    {
+      "op": "input",
+      "key": "n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "   → 0    1   2                                   ",
+        "     {…}  {…} {…}                                 ",
+        "name a    bb  c                                   ",
+        "n    1    -20 300                                 ",
+        "x    true     false                               ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                                 ",
+        "  bb                                              ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "> .[1].name                                       ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "   → 0    1   2                                   ",
+        "     {…}  {…} {…}                                 ",
+        "name a    bb  c                                   ",
+        "n    1    -20 300                                 ",
+        "x    true     false                               ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "k"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "→ 0    1   2                                      ",
+        "  {…}  {…} {…}                                    ",
+        "n 1    -20 300                                    ",
+        "x true     false                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "> map_values(del(.name))                          ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "   → 0    1   2                                   ",
+        "     {…}  {…} {…}                                 ",
+        "name a    bb  c                                   ",
+        "n    1    -20 300                                 ",
+        "x    true     false                               ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": "map(.n)"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                                 ",
+        "0    1                                            ",
+        "1  -20                                            ",
+        "2  300                                            ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "> map(.n)                                         ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "   → 0    1   2                                   ",
+        "     {…}  {…} {…}                                 ",
+        "name a    bb  c                                   ",
+        "n    1    -20 300                                 ",
+        "x    true     false                               ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "input",
+      "key": "x"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "   → 0    1     2                                 ",
+        "     {…}  {…}   {…}                               ",
+        "name a    bb    c                                 ",
+        "n     0x1 -0x14 0x12c                             ",
+        "x    true       false                             ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "x"
+    },
+    {
+      "op": "input",
+      "key": "t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓     name n    x                                 ",
+        "0 {…} a       1 true                              ",
+        "1 {…} bb    -20                                   ",
+        "2 {…} c     300 false                             ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    }
+  ]
+}

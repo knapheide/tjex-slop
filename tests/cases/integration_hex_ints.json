@@ -42,7 +42,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge neg  pos  mix        str                   ",
+        "↓     basic edge neg  pos  mix        str                   ",
         "0 {…}    0  -128 -129    1  1         0x10                  ",
         "1 {…}    1   127    0   16  2.5000000 255                   ",
         "2 {…}  255  null null 4096 -3         null                  ",
@@ -60,7 +60,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge  neg   pos    mix       str                ",
+        "↓     basic edge  neg   pos    mix       str                ",
         "0 {…}   0x0 -0x80 -0x81    0x1       0x1 0x10               ",
         "1 {…}   0x1  0x7f   0x0   0x10 2.5000000 255                ",
         "2 {…}  0xff null  null  0x1000      -0x3 null               ",
@@ -78,7 +78,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge neg   pos    mix       str                 ",
+        "↓     basic edge neg   pos    mix       str                 ",
         "0 {…} 0x000 0x80 0xf7f 0x0001       0x1 0x10                ",
         "1 {…} 0x001 0x7f 0x000 0x0010 2.5000000 255                 ",
         "2 {…} 0x0ff null null  0x1000       0xd null                ",
@@ -96,7 +96,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge  neg   pos    mix       str                ",
+        "↓     basic edge  neg   pos    mix       str                ",
         "0 {…}   0x0 -0x80 -0x81    0x1       0x1 0x10               ",
         "1 {…}   0x1  0x7f   0x0   0x10 2.5000000 255                ",
         "2 {…}  0xff null  null  0x1000      -0x3 null               ",
@@ -114,7 +114,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge neg  pos  mix        str                   ",
+        "↓     basic edge neg  pos  mix        str                   ",
         "0 {…}    0  -128 -129    1  1         0x10                  ",
         "1 {…}    1   127    0   16  2.5000000 255                   ",
         "2 {…}  255  null null 4096 -3         null                  ",
@@ -132,7 +132,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge neg   pos    mix       str                 ",
+        "↓     basic edge neg   pos    mix       str                 ",
         "0 {…} 0x000 0x80 0xf7f 0x0001       0x1 0x10                ",
         "1 {…} 0x001 0x7f 0x000 0x0010 2.5000000 255                 ",
         "2 {…} 0x0ff null null  0x1000       0xd null                ",
@@ -150,7 +150,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "      basic edge neg  pos  mix        str                   ",
+        "↓     basic edge neg  pos  mix        str                   ",
         "0 {…}    0  -128 -129    1  1         0x10                  ",
         "1 {…}    1   127    0   16  2.5000000 255                   ",
         "2 {…}  255  null null 4096 -3         null                  ",

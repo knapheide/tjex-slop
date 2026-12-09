@@ -33,6 +33,7 @@ const TABLE_ACTIONS: &[TableAction] = &[
     TableAction::FullWidth,
     TableAction::IncWidth,
     TableAction::DecWidth,
+    TableAction::Transpose,
 ];
 
 fn arb_modifiers() -> impl Strategy<Value = KeyModifiers> {
@@ -168,7 +169,6 @@ proptest! {
         actions in prop::collection::vec(prop::sample::select(TABLE_ACTIONS), 0..30),
     ) {
         let table = json_to_table(&value, 8);
-        let (rows, cols) = (table.row_keys.len() as i32, table.col_keys.len() as i32);
         let mut panel = TablePanel::new(max_cell_width);
         panel.resize(Region::new(Point::ZERO, Point::new(size.0, size.1)));
         panel.update(table, None);
@@ -179,6 +179,9 @@ proptest! {
             panel.clamp_cursor();
             screen.erase();
             panel.draw(&mut screen);
+            // Rows and columns swap on `Transpose`.
+            let rows = panel.table.row_keys.len() as i32;
+            let cols = panel.table.col_keys.len() as i32;
             if rows == 0 || cols == 0 {
                 continue;
             }
@@ -211,6 +214,93 @@ proptest! {
                 );
             }
         }
+    }
+}
+
+proptest! {
+    /// Transposing twice gives back the original table.
+    #[test]
+    fn transpose_is_an_involution(value in arb_json()) {
+        let table = json_to_table(&value, 8);
+        let back = table.transposed().transposed();
+        prop_assert_eq!(&back.row_keys, &table.row_keys);
+        prop_assert_eq!(&back.col_keys, &table.col_keys);
+        prop_assert_eq!(&back.content, &table.content);
+        prop_assert_eq!(&back.col_formatters, &table.col_formatters);
+        prop_assert!(!back.transposed);
+    }
+
+    /// Transposing keeps the selected data cell, swaps its position on
+    /// screen, and toggling twice returns to the original view.
+    #[test]
+    fn transpose_keeps_selected_cell(
+        value in arb_json(),
+        size in (2i32..12, 4i32..60),
+        moves in prop::collection::vec(prop::sample::select(TABLE_ACTIONS), 0..20),
+    ) {
+        let mut panel = TablePanel::new(10);
+        panel.resize(Region::new(Point::ZERO, Point::new(size.0, size.1)));
+        panel.update(json_to_table(&value, 8), None);
+        for action in moves {
+            panel.do_action(action);
+            panel.clamp_cursor();
+        }
+        let was_transposed = panel.transposed();
+        let keys = (panel.row_key().ok().cloned(), panel.col_key().ok().cloned());
+        let cursor = panel.cursor;
+        let state = panel.state();
+
+        panel.do_action(TableAction::Transpose);
+        prop_assert_eq!(panel.transposed(), !was_transposed);
+        prop_assert_eq!(panel.table.transposed, !was_transposed);
+        prop_assert_eq!(
+            (panel.row_key().ok().cloned(), panel.col_key().ok().cloned()),
+            keys.clone()
+        );
+        prop_assert_eq!(panel.state().cursor, state.cursor);
+        if keys.0.is_some() {
+            prop_assert_eq!(panel.cursor, Point::new(cursor.x, cursor.y));
+        }
+
+        panel.do_action(TableAction::Transpose);
+        prop_assert_eq!(panel.transposed(), was_transposed);
+        prop_assert_eq!(panel.cursor, cursor);
+        prop_assert_eq!(
+            (panel.row_key().ok().cloned(), panel.col_key().ok().cloned()),
+            keys
+        );
+    }
+
+    /// A saved state restores orientation and selected cell for a new copy
+    /// of the same table (as when returning to a jq filter); no state means
+    /// not transposed.
+    #[test]
+    fn state_restores_orientation(
+        value in arb_json(),
+        moves in prop::collection::vec(prop::sample::select(TABLE_ACTIONS), 0..20),
+    ) {
+        let mut panel = TablePanel::new(10);
+        panel.resize(Region::new(Point::ZERO, Point::new(10, 40)));
+        panel.update(json_to_table(&value, 8), None);
+        for action in moves {
+            panel.do_action(action);
+            panel.clamp_cursor();
+        }
+        let state = panel.state();
+        let keys = (panel.row_key().ok().cloned(), panel.col_key().ok().cloned());
+
+        let mut other = TablePanel::new(10);
+        other.resize(Region::new(Point::ZERO, Point::new(10, 40)));
+        other.update(json_to_table(&value, 8), Some(state));
+        prop_assert_eq!(other.transposed(), state.transposed);
+        prop_assert_eq!(other.state().cursor, state.cursor);
+        prop_assert_eq!(
+            (other.row_key().ok().cloned(), other.col_key().ok().cloned()),
+            keys
+        );
+
+        other.update(json_to_table(&value, 8), None);
+        prop_assert!(!other.transposed());
     }
 }
 
