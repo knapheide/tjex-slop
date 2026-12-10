@@ -367,7 +367,7 @@ impl TablePanel {
         let empty = table.row_keys.is_empty() || table.col_keys.is_empty();
         if !empty && self.content_offset.y > 0 && self.content_offset.x > 1 {
             let width = (self.content_offset.x - 1) as usize;
-            self.region.insstr(
+            self.region.putstr(
                 screen,
                 Point::ZERO,
                 &outer_keys_arrow(width, self.transposed()),
