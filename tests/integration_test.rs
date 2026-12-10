@@ -18,7 +18,7 @@ use tjex::app::{Tjex, Ui};
 use tjex::config::Config;
 use tjex::keys::resolve_alias;
 use tjex::point::Point;
-use tjex::screen::{Screen, background_of};
+use tjex::screen::Screen;
 use tjex::tempfiles::TmpFiles;
 
 struct TestUi {
@@ -122,13 +122,7 @@ impl Ui for TestUi {
             .iter()
             .map(|row| {
                 row.iter()
-                    .map(|c| {
-                        if background_of(c.attr).is_some() {
-                            '#'
-                        } else {
-                            '.'
-                        }
-                    })
+                    .map(|c| if c.attr.bg.is_some() { '#' } else { '.' })
                     .collect()
             })
             .collect();

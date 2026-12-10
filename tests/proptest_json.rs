@@ -14,13 +14,21 @@ use tjex::json_table::{
     JsonCellFormatter, TableCell, TableKey, collect_keys, json_to_table, merge_keys, to_table_cell,
 };
 use tjex::point::Point;
-use tjex::screen::{Region, Screen};
+use tjex::screen::{A_NORMAL, Region, Screen};
 
 /// Draw a single cell and return the line, with trailing blanks removed.
 fn render(formatter: &JsonCellFormatter, cell: &TableCell, max_width: Option<i32>) -> String {
     let mut screen = Screen::new(Point::new(1, 1000));
     let region = Region::new(Point::ZERO, screen.size());
-    formatter.draw(cell, &mut screen, &region, Point::ZERO, max_width, 0, false);
+    formatter.draw(
+        cell,
+        &mut screen,
+        &region,
+        Point::ZERO,
+        max_width,
+        A_NORMAL,
+        false,
+    );
     screen.lines()[0].trim_end().to_string()
 }
 

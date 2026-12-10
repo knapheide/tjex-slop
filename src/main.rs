@@ -14,9 +14,7 @@ use tjex::app::{Tjex, Ui, default_bindings_info};
 use tjex::config::Config;
 use tjex::keys::key_name;
 use tjex::point::Point;
-use tjex::screen::{
-    self, A_BOLD, A_DIM, A_REVERSE, A_UNDERLINE, Attr, Cell, Screen, background_of, pair_number,
-};
+use tjex::screen::{self, A_BOLD, A_DIM, A_REVERSE, A_UNDERLINE, Attr, Cell, Screen};
 use tjex::tempfiles::TmpFiles;
 
 /// A tabular json explorer.
@@ -79,15 +77,14 @@ impl TerminalUi {
             (A_UNDERLINE, Attribute::Underlined),
             (A_REVERSE, Attribute::Reverse),
         ] {
-            if attr & flag != 0 {
+            if attr.contains(flag) {
                 queue!(self.out, SetAttribute(a))?;
             }
         }
-        match pair_number(attr) {
-            0 => {}
-            c => queue!(self.out, SetForegroundColor(Color::AnsiValue(c)))?,
+        if let Some(c) = attr.fg {
+            queue!(self.out, SetForegroundColor(Color::AnsiValue(c)))?;
         }
-        match background_of(attr) {
+        match attr.bg {
             None => {}
             Some(screen::Color::Ansi(c)) => {
                 queue!(self.out, SetBackgroundColor(Color::AnsiValue(c)))?

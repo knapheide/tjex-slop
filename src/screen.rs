@@ -6,35 +6,9 @@
 
 use crate::point::Point;
 
-/// Text style of a cell: flags (`A_*`), a foreground color (`color_pair`)
-/// and a background color (`background`).
-pub type Attr = u64;
+use std::ops::BitOr;
 
-pub const A_NORMAL: Attr = 0;
-pub const A_BOLD: Attr = 1 << 0;
-pub const A_DIM: Attr = 1 << 1;
-pub const A_UNDERLINE: Attr = 1 << 2;
-pub const A_REVERSE: Attr = 1 << 3;
-const COLOR_SHIFT: u32 = 8;
-const COLOR_MASK: Attr = 0xff << COLOR_SHIFT;
-
-pub const COLOR_RED: u8 = 1;
-pub const COLOR_GREEN: u8 = 2;
-pub const COLOR_YELLOW: u8 = 3;
-pub const COLOR_BLUE: u8 = 4;
-pub const COLOR_MAGENTA: u8 = 5;
-
-/// Attribute selecting the given foreground color.
-pub const fn color_pair(color: u8) -> Attr {
-    (color as Attr) << COLOR_SHIFT
-}
-
-/// Foreground color of an attribute, 0 for the default.
-pub const fn pair_number(attr: Attr) -> u8 {
-    ((attr & COLOR_MASK) >> COLOR_SHIFT) as u8
-}
-
-/// A background color.
+/// A color, by number or as 24-bit RGB.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Color {
     /// One of the terminal's 256 colors.
@@ -43,42 +17,70 @@ pub enum Color {
     Rgb(u8, u8, u8),
 }
 
-const BG_KIND_SHIFT: u32 = 16;
-const BG_KIND_MASK: Attr = 0b11 << BG_KIND_SHIFT;
-const BG_KIND_ANSI: Attr = 1;
-const BG_KIND_RGB: Attr = 2;
-const BG_VALUE_SHIFT: u32 = 24;
-const BG_MASK: Attr = BG_KIND_MASK | (0xff_ffff << BG_VALUE_SHIFT);
-
-/// Attribute selecting the given background color.
-pub const fn background(color: Color) -> Attr {
-    let (kind, value) = match color {
-        Color::Ansi(c) => (BG_KIND_ANSI, c as Attr),
-        Color::Rgb(r, g, b) => (
-            BG_KIND_RGB,
-            (r as Attr) << 16 | (g as Attr) << 8 | b as Attr,
-        ),
-    };
-    kind << BG_KIND_SHIFT | value << BG_VALUE_SHIFT
+/// Text style of a cell: flags (bold, dim, ...), foreground and background
+/// color. Combine styles with `|`, e.g. `A_BOLD | color_pair(COLOR_RED)`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Attr {
+    /// A combination of the `FLAG_*` bits.
+    pub flags: u8,
+    /// Foreground color (one of the terminal's 256), `None` for the default.
+    pub fg: Option<u8>,
+    /// Background color, `None` for the default.
+    pub bg: Option<Color>,
 }
 
-/// Background color of an attribute, `None` for the default.
-pub const fn background_of(attr: Attr) -> Option<Color> {
-    let value = (attr >> BG_VALUE_SHIFT) & 0xff_ffff;
-    match (attr & BG_KIND_MASK) >> BG_KIND_SHIFT {
-        BG_KIND_ANSI => Some(Color::Ansi(value as u8)),
-        BG_KIND_RGB => Some(Color::Rgb(
-            (value >> 16) as u8,
-            (value >> 8) as u8,
-            value as u8,
-        )),
-        _ => None,
+const FLAG_BOLD: u8 = 1 << 0;
+const FLAG_DIM: u8 = 1 << 1;
+const FLAG_UNDERLINE: u8 = 1 << 2;
+const FLAG_REVERSE: u8 = 1 << 3;
+
+const fn flag(flags: u8) -> Attr {
+    Attr {
+        flags,
+        fg: None,
+        bg: None,
     }
 }
 
-/// `attr` with its background replaced by `color`.
-pub const fn with_background(attr: Attr, color: Color) -> Attr {
-    (attr & !BG_MASK) | background(color)
+pub const A_NORMAL: Attr = flag(0);
+pub const A_BOLD: Attr = flag(FLAG_BOLD);
+pub const A_DIM: Attr = flag(FLAG_DIM);
+pub const A_UNDERLINE: Attr = flag(FLAG_UNDERLINE);
+pub const A_REVERSE: Attr = flag(FLAG_REVERSE);
+
+pub const COLOR_RED: u8 = 1;
+pub const COLOR_GREEN: u8 = 2;
+pub const COLOR_YELLOW: u8 = 3;
+pub const COLOR_BLUE: u8 = 4;
+pub const COLOR_MAGENTA: u8 = 5;
+
+/// Style selecting the given foreground color.
+pub const fn color_pair(color: u8) -> Attr {
+    Attr {
+        fg: Some(color),
+        ..A_NORMAL
+    }
+}
+
+impl Attr {
+    /// Whether all flags of `other` are set (its colors are ignored).
+    pub const fn contains(self, other: Attr) -> bool {
+        self.flags & other.flags == other.flags
+    }
+}
+
+/// Union of the flags; a color set in the right operand replaces the left
+/// one.
+impl BitOr for Attr {
+    type Output = Attr;
+
+    fn bitor(self, rhs: Attr) -> Attr {
+        Attr {
+            flags: self.flags | rhs.flags,
+            fg: rhs.fg.or(self.fg),
+            bg: rhs.bg.or(self.bg),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -170,7 +172,7 @@ impl Screen {
     /// keeps the rest of each cell's style.
     pub fn set_background(&mut self, pos: Point, width: i32, color: Color) {
         for cell in self.span_mut(pos, width) {
-            cell.attr = with_background(cell.attr, color);
+            cell.attr.bg = Some(color);
         }
     }
 }
@@ -262,20 +264,30 @@ mod tests {
     fn putstr_overwrites() {
         let mut screen = Screen::new(Point::new(1, 6));
         let region = Region::new(Point::ZERO, screen.size());
-        region.putstr(&mut screen, Point::new(0, 0), "abc", 0);
-        region.putstr(&mut screen, Point::new(0, 1), "xy", 0);
+        region.putstr(&mut screen, Point::new(0, 0), "abc", A_NORMAL);
+        region.putstr(&mut screen, Point::new(0, 1), "xy", A_NORMAL);
         assert_eq!(screen.lines(), vec!["axy   "]);
-        region.putstr(&mut screen, Point::new(0, -1), "123", 0);
+        region.putstr(&mut screen, Point::new(0, -1), "123", A_NORMAL);
         assert_eq!(screen.lines(), vec!["23y   "]);
-        region.putstr(&mut screen, Point::new(0, 4), "XYZ", 0);
+        region.putstr(&mut screen, Point::new(0, 4), "XYZ", A_NORMAL);
         assert_eq!(screen.lines(), vec!["23y XY"]);
     }
 
     #[test]
     fn putstr_leaves_text_outside_region() {
         let mut screen = Screen::new(Point::new(1, 6));
-        Region::new(Point::ZERO, screen.size()).putstr(&mut screen, Point::ZERO, "abcdef", 0);
-        Region::new(Point::new(0, 1), Point::new(1, 2)).putstr(&mut screen, Point::ZERO, "xyz", 0);
+        Region::new(Point::ZERO, screen.size()).putstr(
+            &mut screen,
+            Point::ZERO,
+            "abcdef",
+            A_NORMAL,
+        );
+        Region::new(Point::new(0, 1), Point::new(1, 2)).putstr(
+            &mut screen,
+            Point::ZERO,
+            "xyz",
+            A_NORMAL,
+        );
         assert_eq!(screen.lines(), vec!["axydef"]);
     }
 
@@ -283,27 +295,30 @@ mod tests {
     fn region_clips() {
         let mut screen = Screen::new(Point::new(2, 8));
         let region = Region::new(Point::new(1, 2), Point::new(1, 3)).with_offset(Point::new(0, 1));
-        region.putstr(&mut screen, Point::new(0, 0), "abcdef", 0);
+        region.putstr(&mut screen, Point::new(0, 0), "abcdef", A_NORMAL);
         assert_eq!(screen.lines(), vec!["        ", "  bcd   "]);
-        region.putstr(&mut screen, Point::new(1, 0), "abcdef", 0);
+        region.putstr(&mut screen, Point::new(1, 0), "abcdef", A_NORMAL);
         assert_eq!(screen.lines(), vec!["        ", "  bcd   "]);
     }
 
     #[test]
-    fn background_round_trips() {
-        for color in [
-            Color::Ansi(0),
-            Color::Ansi(236),
-            Color::Rgb(0, 0, 0),
-            Color::Rgb(0x12, 0x34, 0x56),
-            Color::Rgb(255, 255, 255),
-        ] {
-            let attr = A_BOLD | color_pair(COLOR_RED) | background(color);
-            assert_eq!(background_of(attr), Some(color));
-            assert_eq!(pair_number(attr), COLOR_RED);
-            assert_eq!(attr & A_BOLD, A_BOLD);
-        }
-        assert_eq!(background_of(A_REVERSE | color_pair(COLOR_BLUE)), None);
+    fn attr_combines() {
+        let attr = A_BOLD | color_pair(COLOR_RED) | A_DIM;
+        assert_eq!(
+            attr,
+            Attr {
+                flags: FLAG_BOLD | FLAG_DIM,
+                fg: Some(COLOR_RED),
+                bg: None,
+            }
+        );
+        assert!(attr.contains(A_BOLD | A_DIM));
+        assert!(attr.contains(A_NORMAL));
+        assert!(!attr.contains(A_BOLD | A_REVERSE));
+        // A color on the right replaces one on the left; no color keeps it.
+        assert_eq!((attr | color_pair(COLOR_BLUE)).fg, Some(COLOR_BLUE));
+        assert_eq!((attr | A_UNDERLINE).fg, Some(COLOR_RED));
+        assert_eq!(A_NORMAL | A_NORMAL, Attr::default());
     }
 
     #[test]
@@ -313,14 +328,14 @@ mod tests {
         let attr = A_BOLD | color_pair(COLOR_GREEN);
         region.putstr(&mut screen, Point::new(0, 1), "abcdef", attr);
         region.set_background(&mut screen, Point::new(0, 0), 3, Color::Ansi(236));
-        let expected = with_background(attr, Color::Ansi(236));
+        let expected = Attr {
+            bg: Some(Color::Ansi(236)),
+            ..attr
+        };
         let attrs: Vec<Attr> = screen.rows()[0].iter().map(|c| c.attr).collect();
         assert_eq!(attrs, [expected, expected, attr, attr, attr, attr]);
-        // Replacing the background again doesn't mix the two colors.
+        // Setting another background replaces it.
         region.set_background(&mut screen, Point::new(0, 1), 1, Color::Rgb(1, 2, 3));
-        assert_eq!(
-            background_of(screen.rows()[0][0].attr),
-            Some(Color::Rgb(1, 2, 3))
-        );
+        assert_eq!(screen.rows()[0][0].attr.bg, Some(Color::Rgb(1, 2, 3)));
     }
 }

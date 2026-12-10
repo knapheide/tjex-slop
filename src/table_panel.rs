@@ -4,7 +4,7 @@ use crate::bindings::KeyBindings;
 use crate::error::{Result, TjexError};
 use crate::json_table::{IntFormat, Table, TableKey};
 use crate::point::Point;
-use crate::screen::{A_BOLD, A_DIM, A_REVERSE, Color, Region, Screen};
+use crate::screen::{A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Color, Region, Screen};
 
 /// Cursor position, scroll offset and orientation of a [`TablePanel`],
 /// remembered per jq filter.
@@ -424,7 +424,7 @@ impl TablePanel {
                         &self.content_region,
                         Point::new(i as i32, self.offsets[j]),
                         max_width,
-                        0,
+                        A_NORMAL,
                         false,
                     );
                 }

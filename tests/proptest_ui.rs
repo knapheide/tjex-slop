@@ -14,7 +14,7 @@ use tjex::config::Config;
 use tjex::json_table::json_to_table;
 use tjex::keys::{KEY_ALIASES, key_name, resolve_alias, reverse_alias};
 use tjex::point::Point;
-use tjex::screen::{A_REVERSE, Color, Region, Screen, background_of, with_background};
+use tjex::screen::{A_REVERSE, Attr, Color, Region, Screen};
 use tjex::table_panel::{TableAction, TablePanel};
 use tjex::tempfiles::TmpFiles;
 
@@ -39,6 +39,14 @@ const TABLE_ACTIONS: &[TableAction] = &[
 
 const HIGHLIGHT: Color = Color::Ansi(236);
 
+/// `attr` with the highlight background.
+fn with_highlight(attr: Attr) -> Attr {
+    Attr {
+        bg: Some(HIGHLIGHT),
+        ..attr
+    }
+}
+
 /// Draw `panel` on a fresh screen of the panel's size.
 fn render(panel: &TablePanel, size: Point) -> Screen {
     let mut screen = Screen::new(size);
@@ -55,9 +63,9 @@ fn highlight_mask(screen: &Screen) -> Vec<String> {
         .map(|row| {
             row.iter()
                 .map(|c| {
-                    if background_of(c.attr) == Some(HIGHLIGHT) {
+                    if c.attr.bg == Some(HIGHLIGHT) {
                         '#'
-                    } else if c.attr & A_REVERSE != 0 {
+                    } else if c.attr.contains(A_REVERSE) {
                         'R'
                     } else {
                         '.'
@@ -114,7 +122,7 @@ fn highlight_cross_marks_row_and_column() {
     assert_eq!(highlighted.lines(), plain.lines());
     for (a, b) in highlighted.rows().iter().zip(plain.rows()) {
         for (ca, cb) in a.iter().zip(b) {
-            assert!(ca.attr == cb.attr || ca.attr == with_background(cb.attr, HIGHLIGHT));
+            assert!(ca.attr == cb.attr || ca.attr == with_highlight(cb.attr));
         }
     }
 
@@ -378,8 +386,8 @@ proptest! {
                     continue;
                 }
                 prop_assert!(!empty);
-                prop_assert_eq!(ca.attr, with_background(cb.attr, HIGHLIGHT));
-                prop_assert_eq!(cb.attr & A_REVERSE, 0);
+                prop_assert_eq!(ca.attr, with_highlight(cb.attr));
+                prop_assert!(!cb.attr.contains(A_REVERSE));
                 let (y, x) = (y as i32, x as i32);
                 prop_assert!(
                     y == row || (col_start..col_end).contains(&x),

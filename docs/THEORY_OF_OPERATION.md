@@ -254,14 +254,16 @@ transposed table, a data column and a data row) the background color
 `highlight_background` from the config, after the cells are drawn and before
 the cursor. The row band also covers the row header, empty cells and the gaps
 between columns; the column band covers the column header.
-`Region::set_background` only replaces the background bits of each cell's
-`Attr`, so text colors and bold stay. The cursor is drawn last with
+`Region::set_background` only replaces the background (`Attr::bg`) of each
+cell, so text colors and bold stay. The cursor is drawn last with
 `A_REVERSE`, replacing the whole style, so it looks as before.
 
-`Attr` is a `u64`: flags in the low byte, the foreground color in the second,
-and a background color (none, one of 256 terminal colors, or 24-bit RGB) above
-that, see `screen::background`. `TerminalUi::write_attr` in `main.rs` emits
-it with crossterm's `SetBackgroundColor`.
+`Attr` is a struct of flags (bold, dim, underline, reverse), an optional
+foreground color (one of the terminal's 256) and an optional background
+`Color` (one of the 256, or 24-bit RGB). Styles are combined with `|`: flags
+are merged, and a color on the right replaces one on the left.
+`TerminalUi::write_attr` in `main.rs` emits the background with crossterm's
+`SetBackgroundColor`.
 
 ## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
 

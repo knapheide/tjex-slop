@@ -9,8 +9,8 @@ use serde_json::Value;
 use crate::json::{Hex, Num, dumps_str};
 use crate::point::Point;
 use crate::screen::{
-    A_DIM, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED, COLOR_YELLOW,
-    Region, Screen, color_pair,
+    A_DIM, A_NORMAL, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED,
+    COLOR_YELLOW, Region, Screen, color_pair,
 };
 
 /// Key of a table row or column.
@@ -54,29 +54,29 @@ fn str_to_table_cell(s: &str) -> TableCell {
     }
     let encoded = dumps_str(s);
     if s != &encoded[1..encoded.len() - 1] {
-        string_cell(&encoded, None, false, 0)
+        string_cell(&encoded, None, false, A_NORMAL)
     } else {
-        string_cell(s, None, false, 0)
+        string_cell(s, None, false, A_NORMAL)
     }
 }
 
 pub fn to_table_cell(v: &Value) -> TableCell {
     match v {
-        Value::Bool(false) => string_cell("false", Some(COLOR_RED), true, 0),
-        Value::Bool(true) => string_cell("true", Some(COLOR_GREEN), true, 0),
+        Value::Bool(false) => string_cell("false", Some(COLOR_RED), true, A_NORMAL),
+        Value::Bool(true) => string_cell("true", Some(COLOR_GREEN), true, A_NORMAL),
         Value::Number(n) => TableCell::Num(Num::from_json(n)),
         Value::String(s) => str_to_table_cell(s),
         Value::Array(a) if a.is_empty() => string_cell("[]", Some(COLOR_MAGENTA), true, A_DIM),
-        Value::Array(_) => string_cell("[…]", Some(COLOR_MAGENTA), true, 0),
+        Value::Array(_) => string_cell("[…]", Some(COLOR_MAGENTA), true, A_NORMAL),
         Value::Object(o) if o.is_empty() => string_cell("{}", Some(COLOR_MAGENTA), true, A_DIM),
-        Value::Object(_) => string_cell("{…}", Some(COLOR_MAGENTA), true, 0),
+        Value::Object(_) => string_cell("{…}", Some(COLOR_MAGENTA), true, A_NORMAL),
         Value::Null => string_cell("null", Some(COLOR_YELLOW), true, A_DIM),
     }
 }
 
 pub fn key_to_table_cell(k: &TableKey) -> TableCell {
     match k {
-        TableKey::Undefined => string_cell("", None, false, 0),
+        TableKey::Undefined => string_cell("", None, false, A_NORMAL),
         TableKey::Int(i) => TableCell::Num(Num::int(i.to_string())),
         TableKey::Str(s) => str_to_table_cell(s),
     }
@@ -401,7 +401,7 @@ impl JsonCellFormatter {
         let width = self.final_width(max_width);
         match cell {
             TableCell::Str(c) => {
-                let a = c.attr | c.color.map_or(0, color_pair) | attr;
+                let a = c.attr | c.color.map_or(A_NORMAL, color_pair) | attr;
                 if c.len as i32 > width {
                     let mut s: String = c.s.chars().take((width - 1).max(0) as usize).collect();
                     s.push('…');
