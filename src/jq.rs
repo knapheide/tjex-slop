@@ -16,6 +16,7 @@ use serde_json::Value;
 use crate::error::{Result, TjexError};
 use crate::json::dumps_str;
 use crate::json_table::{Table, TableKey, json_to_table};
+use crate::raw_view::RawDoc;
 
 pub const PRELUDE: &str = include_str!("resources/builtins.jq");
 
@@ -150,12 +151,15 @@ fn run_jq(
 pub struct JqResult {
     pub message: String,
     pub table: Option<Table>,
+    /// The output for the raw view (also for `null`, which has no table).
+    pub doc: Option<Arc<RawDoc>>,
 }
 
 #[derive(Clone, Debug)]
 pub struct JqStatus {
     pub message: String,
     pub has_table: bool,
+    pub has_doc: bool,
 }
 
 struct Pending {
@@ -209,6 +213,7 @@ impl Jq {
             latest_status: JqStatus {
                 message: PENDING_MESSAGE.to_string(),
                 has_table: false,
+                has_doc: false,
             },
         }
     }
@@ -240,19 +245,26 @@ impl Jq {
                 Ok(Value::Null) => JqResult {
                     message: "null".to_string(),
                     table: None,
+                    doc: Some(Arc::new(RawDoc::new(Value::Null))),
                 },
                 Ok(data) => {
                     if cancelled2.load(Ordering::SeqCst) {
                         return;
                     }
+                    let table = json_to_table(&data, float_precision);
+                    if cancelled2.load(Ordering::SeqCst) {
+                        return;
+                    }
                     JqResult {
                         message: String::new(),
-                        table: Some(json_to_table(&data, float_precision)),
+                        table: Some(table),
+                        doc: Some(Arc::new(RawDoc::new(data))),
                     }
                 }
                 Err(e) => JqResult {
                     message: e.msg,
                     table: None,
+                    doc: None,
                 },
             };
             let _ = tx.send(result);
@@ -287,16 +299,17 @@ impl Jq {
             Ok(result) => result,
             Err(true) => JqResult {
                 message: "jq worker died unexpectedly".to_string(),
-                table: None,
+                ..JqResult::default()
             },
             Err(false) => {
                 self.latest_status = JqStatus {
                     message: PENDING_MESSAGE.to_string(),
                     has_table: false,
+                    has_doc: false,
                 };
                 return Some(JqResult {
                     message: PENDING_MESSAGE.to_string(),
-                    table: None,
+                    ..JqResult::default()
                 });
             }
         };
@@ -304,6 +317,7 @@ impl Jq {
         self.latest_status = JqStatus {
             message: result.message.clone(),
             has_table: result.table.is_some(),
+            has_doc: result.doc.is_some(),
         };
         Some(result)
     }
