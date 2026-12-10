@@ -566,7 +566,7 @@ impl Tjex {
         self.status.draw(screen);
         self.status_detail.draw(screen);
         if self.active == Active::RawView {
-            // Position indicator, overwriting the end of the status line.
+            // Position indicator at the end of the status line.
             let (first, last, len) = self.raw_view.position();
             let text = format!(" {first}-{last}/{len}");
             let width = text.chars().count() as i32;
@@ -575,7 +575,7 @@ impl Tjex {
                 Point::new(size.y - 1, (size.x - width).max(0)),
                 Point::new(1, width),
             );
-            region.insstr(screen, Point::ZERO, &text, A_DIM);
+            region.putstr(screen, Point::ZERO, &text, A_DIM);
         }
     }
 

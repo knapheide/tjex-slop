@@ -493,7 +493,7 @@ impl RawViewPanel {
             let mut x = 0;
             for (text, attr) in line {
                 let chars: Vec<char> = text.chars().collect();
-                region.insstr_chars(screen, Point::new(y as i32, x), &chars, *attr);
+                region.putstr_chars(screen, Point::new(y as i32, x), &chars, *attr);
                 x += chars.len() as i32;
             }
         }
