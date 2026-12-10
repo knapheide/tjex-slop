@@ -112,12 +112,6 @@ cargo install --path .
 The default location for the configuration file is `~/.config/tjex/config.toml`.
 An example configuration is automatically created when tjex is run for the first time.
 
-### Highlight color
-
-`h` highlights the row and column of the selected cell with the background color `highlight_background`.
-It is either one of the terminal's 256 colors (`highlight_background = 236`, the default, a slightly lighter background on dark themes)
-or a 24-bit color (`highlight_background = "#e8e8e8"`, e.g. for light themes).
-
 ### Key bindings
 
 Key bindings can be customized as illustrated in the example configuration.
