@@ -1,0 +1,210 @@
+{
+  "description": "In the prompt, return adds the filter to the command history, moving an existing copy to the newest position.\nUp and down browse the history; going down past the newest entry restores the typed draft.",
+  "screen_shape": [
+    6,
+    40
+  ],
+  "inputs": [
+    [
+      {
+        "a": [
+          1,
+          2
+        ],
+        "b": {
+          "c": 3
+        }
+      }
+    ]
+  ],
+  "commands": [
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓     c 0 1                             ",
+        "a […]   1 2                             ",
+        "b {…} 3                                 ",
+        "                                        ",
+        ">                                       ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": ".a"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "input",
+      "key": "C-a"
+    },
+    {
+      "op": "input",
+      "key": "C-k"
+    },
+    {
+      "op": "type",
+      "text": ".b"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "input",
+      "key": "C-a"
+    },
+    {
+      "op": "input",
+      "key": "C-k"
+    },
+    {
+      "op": "type",
+      "text": "keys"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "0 a                                     ",
+        "1 b                                     ",
+        "                                        ",
+        "> keys                                  ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "c 3                                     ",
+        "                                        ",
+        "                                        ",
+        "> .b                                    ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "0 1                                     ",
+        "1 2                                     ",
+        "                                        ",
+        "> .a                                    ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "0 1                                     ",
+        "1 2                                     ",
+        "                                        ",
+        "> .a                                    ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "c 3                                     ",
+        "                                        ",
+        "                                        ",
+        "> .b                                    ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "0 a                                     ",
+        "1 b                                     ",
+        "                                        ",
+        "> keys                                  ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "0 1                                     ",
+        "1 2                                     ",
+        "                                        ",
+        "> .a                                    ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_UP"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "c 3                                     ",
+        "                                        ",
+        "                                        ",
+        "> .b                                    ",
+        "                                        "
+      ]
+    }
+  ]
+}

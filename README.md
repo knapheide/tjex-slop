@@ -75,6 +75,9 @@ cargo install --path .
 | `KEY_HOME` <br> `C-a` | home |  |
 | `C-y` | yank |  |
 | `M-y` | rotate |  |
+| `KEY_UP` | history_prev | Previous command in history |
+| `KEY_DOWN` | history_next | Next command in history |
+| `\n` | submit | Add command to history and re-run it |
 
 ### In Table
 | Key | Function | Description |
@@ -155,7 +158,7 @@ The hotkey tables above are checked by `cargo test` as well; regenerate them wit
   It has a `:try` sub-command that provides a nushell prompt.
 
 ## TODO
-* Separate persistent command history for TextEditPanel
+* Persist prompt command history across sessions
 * Multi-line cells
 * Configurable number formatting
   * More precision for small numbers
