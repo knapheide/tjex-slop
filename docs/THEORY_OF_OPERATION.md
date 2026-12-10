@@ -315,11 +315,7 @@ immediately after a yank replaces the yanked text with the previous entry.
 Panels draw into an in-memory `Screen` (a grid of `Cell { ch, attr }`)
 through `Region`s: rectangles with a scroll offset that clip everything
 outside them. `putstr` overwrites the cells it covers (text after it on the
-line is left alone) and `chgat` changes attributes in place. The layout logic
-was ported from the original Python/curses implementation, which drew with
-`insstr` (inserting, shifting the rest of the line right); every caller draws
-left to right into cells it has already sized, so overwriting renders the
-same.
+line is left alone) and `chgat` changes attributes in place.
 
 Layout (`Tjex::resize`):
 
