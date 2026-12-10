@@ -5,7 +5,9 @@
 
 use crate::point::Point;
 
-pub type Attr = u32;
+/// Text style of a cell: flags (`A_*`), a foreground color (`color_pair`)
+/// and a background color (`background`).
+pub type Attr = u64;
 
 pub const A_NORMAL: Attr = 0;
 pub const A_BOLD: Attr = 1 << 0;
@@ -29,6 +31,53 @@ pub const fn color_pair(color: u8) -> Attr {
 /// Foreground color of an attribute, 0 for the default.
 pub const fn pair_number(attr: Attr) -> u8 {
     ((attr & COLOR_MASK) >> COLOR_SHIFT) as u8
+}
+
+/// A background color.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Color {
+    /// One of the terminal's 256 colors.
+    Ansi(u8),
+    /// A 24-bit color.
+    Rgb(u8, u8, u8),
+}
+
+const BG_KIND_SHIFT: u32 = 16;
+const BG_KIND_MASK: Attr = 0b11 << BG_KIND_SHIFT;
+const BG_KIND_ANSI: Attr = 1;
+const BG_KIND_RGB: Attr = 2;
+const BG_VALUE_SHIFT: u32 = 24;
+const BG_MASK: Attr = BG_KIND_MASK | (0xff_ffff << BG_VALUE_SHIFT);
+
+/// Attribute selecting the given background color.
+pub const fn background(color: Color) -> Attr {
+    let (kind, value) = match color {
+        Color::Ansi(c) => (BG_KIND_ANSI, c as Attr),
+        Color::Rgb(r, g, b) => (
+            BG_KIND_RGB,
+            (r as Attr) << 16 | (g as Attr) << 8 | b as Attr,
+        ),
+    };
+    kind << BG_KIND_SHIFT | value << BG_VALUE_SHIFT
+}
+
+/// Background color of an attribute, `None` for the default.
+pub const fn background_of(attr: Attr) -> Option<Color> {
+    let value = (attr >> BG_VALUE_SHIFT) & 0xff_ffff;
+    match (attr & BG_KIND_MASK) >> BG_KIND_SHIFT {
+        BG_KIND_ANSI => Some(Color::Ansi(value as u8)),
+        BG_KIND_RGB => Some(Color::Rgb(
+            (value >> 16) as u8,
+            (value >> 8) as u8,
+            value as u8,
+        )),
+        _ => None,
+    }
+}
+
+/// `attr` with its background replaced by `color`.
+pub const fn with_background(attr: Attr, color: Color) -> Attr {
+    (attr & !BG_MASK) | background(color)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -98,15 +147,28 @@ impl Screen {
         row.truncate(self.size.x as usize);
     }
 
-    pub fn chgat(&mut self, pos: Point, width: i32, attr: Attr) {
+    /// The cells of line `pos.y` from column `pos.x` on, clipped to the screen.
+    fn span_mut(&mut self, pos: Point, width: i32) -> &mut [Cell] {
         if !(self.size.y > pos.y && pos.y >= 0 && self.size.x > pos.x && pos.x > -width) {
-            return;
+            return &mut [];
         }
         let x = pos.x.max(0);
         let n = self.size.x.min(width - (-pos.x).max(0));
         let end = (x + n).min(self.size.x);
-        for cell in &mut self.rows[pos.y as usize][x as usize..end.max(x) as usize] {
+        &mut self.rows[pos.y as usize][x as usize..end.max(x) as usize]
+    }
+
+    pub fn chgat(&mut self, pos: Point, width: i32, attr: Attr) {
+        for cell in self.span_mut(pos, width) {
             cell.attr = attr;
+        }
+    }
+
+    /// Like [`Screen::chgat`], but only replaces the background color and
+    /// keeps the rest of each cell's style.
+    pub fn set_background(&mut self, pos: Point, width: i32, color: Color) {
+        for cell in self.span_mut(pos, width) {
+            cell.attr = with_background(cell.attr, color);
         }
     }
 }
@@ -164,14 +226,28 @@ impl Region {
         }
     }
 
-    pub fn chgat(&self, screen: &mut Screen, pos: Point, width: i32, attr: Attr) {
+    /// Screen position and width of `width` cells at `pos`, clipped to the
+    /// region; `None` if nothing is visible.
+    fn clip_span(&self, pos: Point, width: i32) -> Option<(Point, i32)> {
         let p = pos - self.offset;
-        if self.size.y > p.y && p.y >= 0 && self.size.x > p.x && p.x > -width {
-            screen.chgat(
+        (self.size.y > p.y && p.y >= 0 && self.size.x > p.x && p.x > -width).then(|| {
+            (
                 self.pos + p.with_x(p.x.max(0)),
                 self.size.x.min(width - (-p.x).max(0)),
-                attr,
-            );
+            )
+        })
+    }
+
+    pub fn chgat(&self, screen: &mut Screen, pos: Point, width: i32, attr: Attr) {
+        if let Some((p, w)) = self.clip_span(pos, width) {
+            screen.chgat(p, w, attr);
+        }
+    }
+
+    /// Like [`Region::chgat`], but only replaces the background color.
+    pub fn set_background(&self, screen: &mut Screen, pos: Point, width: i32, color: Color) {
+        if let Some((p, w)) = self.clip_span(pos, width) {
+            screen.set_background(p, w, color);
         }
     }
 }
@@ -199,5 +275,40 @@ mod tests {
         assert_eq!(screen.lines(), vec!["        ", "  bcd   "]);
         region.insstr(&mut screen, Point::new(1, 0), "abcdef", 0);
         assert_eq!(screen.lines(), vec!["        ", "  bcd   "]);
+    }
+
+    #[test]
+    fn background_round_trips() {
+        for color in [
+            Color::Ansi(0),
+            Color::Ansi(236),
+            Color::Rgb(0, 0, 0),
+            Color::Rgb(0x12, 0x34, 0x56),
+            Color::Rgb(255, 255, 255),
+        ] {
+            let attr = A_BOLD | color_pair(COLOR_RED) | background(color);
+            assert_eq!(background_of(attr), Some(color));
+            assert_eq!(pair_number(attr), COLOR_RED);
+            assert_eq!(attr & A_BOLD, A_BOLD);
+        }
+        assert_eq!(background_of(A_REVERSE | color_pair(COLOR_BLUE)), None);
+    }
+
+    #[test]
+    fn set_background_keeps_style() {
+        let mut screen = Screen::new(Point::new(1, 6));
+        let region = Region::new(Point::ZERO, screen.size()).with_offset(Point::new(0, 1));
+        let attr = A_BOLD | color_pair(COLOR_GREEN);
+        region.insstr(&mut screen, Point::new(0, 1), "abcdef", attr);
+        region.set_background(&mut screen, Point::new(0, 0), 3, Color::Ansi(236));
+        let expected = with_background(attr, Color::Ansi(236));
+        let attrs: Vec<Attr> = screen.rows()[0].iter().map(|c| c.attr).collect();
+        assert_eq!(attrs, [expected, expected, attr, attr, attr, attr]);
+        // Replacing the background again doesn't mix the two colors.
+        region.set_background(&mut screen, Point::new(0, 1), 1, Color::Rgb(1, 2, 3));
+        assert_eq!(
+            background_of(screen.rows()[0][0].attr),
+            Some(Color::Rgb(1, 2, 3))
+        );
     }
 }

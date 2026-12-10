@@ -168,6 +168,7 @@ impl Tjex {
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
         };
+        tjex.table.highlight_background = tjex.config.highlight_background;
         tjex.apply_config_bindings()?;
         Ok(tjex)
     }

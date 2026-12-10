@@ -105,11 +105,18 @@ cargo install --path .
 | `x` | hex_signed | Toggle: display integers as sign + 0x + absolute value in hexadecimal |
 | `X` | hex_twos_complement | Toggle: display integers as 0x + two's complement in hexadecimal, sign-extended to a common width per column.  |
 | `t` | transpose | Toggle: show the rows as columns and the columns as rows. Remembered per jq filter. The filter is not changed, and row and column actions still act on the rows and columns of the data.  |
+| `h` | highlight_cross | Toggle: highlight the row and column of the selected cell with the background color highlight_background.  |
 
 ## Configuration
 
 The default location for the configuration file is `~/.config/tjex/config.toml`.
 An example configuration is automatically created when tjex is run for the first time.
+
+### Highlight color
+
+`h` highlights the row and column of the selected cell with the background color `highlight_background`.
+It is either one of the terminal's 256 colors (`highlight_background = 236`, the default, a slightly lighter background on dark themes)
+or a 24-bit color (`highlight_background = "#e8e8e8"`, e.g. for light themes).
 
 ### Key bindings
 

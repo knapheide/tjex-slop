@@ -4,7 +4,7 @@ use crate::bindings::KeyBindings;
 use crate::error::{Result, TjexError};
 use crate::json_table::{IntFormat, Table, TableKey};
 use crate::point::Point;
-use crate::screen::{A_BOLD, A_DIM, A_REVERSE, Region, Screen};
+use crate::screen::{A_BOLD, A_DIM, A_REVERSE, Color, Region, Screen};
 
 /// Cursor position, scroll offset and orientation of a [`TablePanel`],
 /// remembered per jq filter.
@@ -86,6 +86,7 @@ pub enum TableAction {
     HexSigned,
     HexTwosComplement,
     Transpose,
+    HighlightCross,
 }
 
 pub fn table_bindings() -> KeyBindings<TableAction> {
@@ -217,6 +218,15 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         ),
         Transpose,
     );
+    b.add(
+        &["h"],
+        "highlight_cross",
+        Some(
+            "Toggle: highlight the row and column of the selected cell with the\n\
+             background color highlight_background.\n",
+        ),
+        HighlightCross,
+    );
     b
 }
 
@@ -225,6 +235,9 @@ pub struct TablePanel {
     default_max_cell_width: i32,
     full_cell_width: bool,
     int_format: IntFormat,
+    /// Highlight the cursor's row and column (`h`).
+    pub highlight_cross: bool,
+    pub highlight_background: Color,
     pub table: Table,
     /// Start of each column, followed by the end of the last one.
     offsets: Vec<i32>,
@@ -248,6 +261,8 @@ impl TablePanel {
             default_max_cell_width,
             full_cell_width: false,
             int_format: IntFormat::Decimal,
+            highlight_cross: false,
+            highlight_background: Color::Ansi(236),
             table: Table::default(),
             offsets: Vec::new(),
             content_offset: Point::new(1, 0),
@@ -399,7 +414,7 @@ impl TablePanel {
             );
         }
 
-        for i in rows {
+        for i in rows.clone() {
             let row = &table.content[&table.row_keys[i]];
             for j in cols.clone() {
                 if let Some(cell) = row.get(&table.col_keys[j]) {
@@ -416,6 +431,10 @@ impl TablePanel {
             }
         }
 
+        if self.active && self.highlight_cross && !table.col_keys.is_empty() {
+            self.draw_highlight_cross(screen, rows);
+        }
+
         if self.active && !table.col_keys.is_empty() {
             let x = self.cursor.x as usize;
             self.content_region.chgat(
@@ -423,6 +442,36 @@ impl TablePanel {
                 Point::new(self.cursor.y, self.offsets[x]),
                 table.col_formatters[x + 1].final_width(max_width),
                 A_REVERSE,
+            );
+        }
+    }
+
+    /// Give the cursor's row and column (on screen), including their
+    /// headers, empty cells and the gaps between cells, the highlight
+    /// background. `rows` are the visible rows.
+    fn draw_highlight_cross(&self, screen: &mut Screen, rows: std::ops::Range<usize>) {
+        let bg = self.highlight_background;
+        let x = self.cursor.x as usize;
+        let col_start = self.offsets[x];
+        let col_width = self.offsets[x + 1] - col_start - 1;
+        let y = self.cursor.y;
+
+        // Row header including the gap to the first column, then all columns.
+        let header_width = self.content_offset.x;
+        self.row_header_region
+            .set_background(screen, Point::new(y, 0), header_width, bg);
+        let row_width = self.offsets[self.table.col_keys.len()] - 1;
+        self.content_region
+            .set_background(screen, Point::new(y, 0), row_width, bg);
+
+        self.col_header_region
+            .set_background(screen, Point::new(0, col_start), col_width, bg);
+        for i in rows {
+            self.content_region.set_background(
+                screen,
+                Point::new(i as i32, col_start),
+                col_width,
+                bg,
             );
         }
     }
@@ -524,6 +573,7 @@ impl TablePanel {
                 self.table = self.table.transposed();
                 self.relayout(Some(state));
             }
+            HighlightCross => self.highlight_cross = !self.highlight_cross,
             FullWidth => {
                 self.full_cell_width = !self.full_cell_width;
                 self.relayout(Some(self.state()));
