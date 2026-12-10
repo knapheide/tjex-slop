@@ -14,7 +14,7 @@ use tjex::config::Config;
 use tjex::json_table::json_to_table;
 use tjex::keys::{KEY_ALIASES, key_name, resolve_alias, reverse_alias};
 use tjex::point::Point;
-use tjex::screen::{Region, Screen};
+use tjex::screen::{A_REVERSE, Attr, Color, Region, Screen};
 use tjex::table_panel::{TableAction, TablePanel};
 use tjex::tempfiles::TmpFiles;
 
@@ -34,7 +34,130 @@ const TABLE_ACTIONS: &[TableAction] = &[
     TableAction::IncWidth,
     TableAction::DecWidth,
     TableAction::Transpose,
+    TableAction::HighlightCross,
 ];
+
+const HIGHLIGHT: Color = Color::Ansi(236);
+
+/// `attr` with the highlight background.
+fn with_highlight(attr: Attr) -> Attr {
+    Attr {
+        bg: Some(HIGHLIGHT),
+        ..attr
+    }
+}
+
+/// Draw `panel` on a fresh screen of the panel's size.
+fn render(panel: &TablePanel, size: Point) -> Screen {
+    let mut screen = Screen::new(size);
+    panel.draw(&mut screen);
+    screen
+}
+
+/// One line per screen row: `#` for cells with the highlight background,
+/// `R` for the (reversed) cursor, `.` otherwise.
+fn highlight_mask(screen: &Screen) -> Vec<String> {
+    screen
+        .rows()
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|c| {
+                    if c.attr.bg == Some(HIGHLIGHT) {
+                        '#'
+                    } else if c.attr.contains(A_REVERSE) {
+                        'R'
+                    } else {
+                        '.'
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn highlight_cross_marks_row_and_column() {
+    let value: serde_json::Value = serde_json::from_str(
+        r#"[{"a": 1, "bb": true, "c": "xyz"}, {"a": 22}, {"a": 3, "bb": false, "c": null}]"#,
+    )
+    .unwrap();
+    let size = Point::new(5, 24);
+    let mut panel = TablePanel::new(10);
+    panel.highlight_background = HIGHLIGHT;
+    panel.active = true;
+    panel.resize(Region::new(Point::ZERO, size));
+    panel.update(json_to_table(&value, 8), None);
+    panel.do_action(TableAction::Down);
+    panel.do_action(TableAction::Right);
+    panel.clamp_cursor();
+
+    let plain = render(&panel, size);
+    assert_eq!(
+        plain.lines(),
+        [
+            "↓     a  bb    c",
+            "0 {…}  1 true  xyz",
+            "1 {…} 22",
+            "2 {…}  3 false null",
+            "",
+        ]
+        .map(|l| format!("{l:24}"))
+    );
+    assert!(panel.do_action(TableAction::HighlightCross));
+    let highlighted = render(&panel, size);
+    // The row (with its header and the empty cells) and the column (with its
+    // header) get the background; the cursor itself stays reversed.
+    assert_eq!(
+        highlight_mask(&highlighted),
+        [
+            "......##................",
+            "......##................",
+            "######RR###########.....",
+            "......##................",
+            "........................",
+        ]
+    );
+    // Only the background changes.
+    assert_eq!(highlighted.lines(), plain.lines());
+    for (a, b) in highlighted.rows().iter().zip(plain.rows()) {
+        for (ca, cb) in a.iter().zip(b) {
+            assert!(ca.attr == cb.attr || ca.attr == with_highlight(cb.attr));
+        }
+    }
+
+    // Transposed, the highlight follows the cursor on screen.
+    panel.do_action(TableAction::Transpose);
+    let transposed = render(&panel, size);
+    assert_eq!(
+        transposed.lines(),
+        [
+            "→→ 0    1   2",
+            "   {…}  {…} {…}",
+            "a  1    22  3",
+            "bb true     false",
+            "c  xyz      null",
+        ]
+        .map(|l| format!("{l:24}"))
+    );
+    assert_eq!(
+        highlight_mask(&transposed),
+        [
+            "........###.............",
+            "........###.............",
+            "########RRR######.......",
+            "........###.............",
+            "........###.............",
+        ]
+    );
+
+    // Toggling again, or leaving the table, removes it.
+    panel.do_action(TableAction::HighlightCross);
+    assert!(!highlight_mask(&render(&panel, size)).concat().contains('#'));
+    panel.do_action(TableAction::HighlightCross);
+    panel.active = false;
+    assert!(!highlight_mask(&render(&panel, size)).concat().contains('#'));
+}
 
 fn arb_modifiers() -> impl Strategy<Value = KeyModifiers> {
     (0u8..8).prop_map(|bits| {
@@ -218,6 +341,62 @@ proptest! {
 }
 
 proptest! {
+    /// The highlight only changes backgrounds, and only on the cursor's
+    /// screen row and column; the cursor cell keeps its own style.
+    #[test]
+    fn highlight_cross_only_marks_cursor_row_and_column(
+        value in arb_json(),
+        size in (2i32..12, 4i32..60),
+        moves in prop::collection::vec(prop::sample::select(TABLE_ACTIONS), 0..20),
+    ) {
+        let size = Point::new(size.0, size.1);
+        let mut panel = TablePanel::new(10);
+        panel.highlight_background = HIGHLIGHT;
+        panel.active = true;
+        panel.resize(Region::new(Point::ZERO, size));
+        panel.update(json_to_table(&value, 8), None);
+        for action in moves {
+            panel.do_action(action);
+            panel.clamp_cursor();
+        }
+        panel.highlight_cross = false;
+        let plain = render(&panel, size);
+        panel.highlight_cross = true;
+        let highlighted = render(&panel, size);
+        prop_assert_eq!(highlighted.lines(), plain.lines());
+
+        let empty = panel.table.row_keys.is_empty() || panel.table.col_keys.is_empty();
+        // Screen position of the cursor cell.
+        let max_width = panel.max_cell_width();
+        let formatters = &panel.table.col_formatters;
+        let base = panel.state().content_base;
+        let header = formatters[0].final_width(max_width) + 1;
+        let cursor = panel.cursor;
+        let col_start = header - base.x
+            + formatters[1..=cursor.x as usize]
+                .iter()
+                .map(|f| f.final_width(max_width) + 1)
+                .sum::<i32>();
+        let col_end = col_start + formatters.get(cursor.x as usize + 1).map_or(0, |f| f.final_width(max_width));
+        let row = 1 + cursor.y - base.y;
+
+        for (y, (a, b)) in highlighted.rows().iter().zip(plain.rows()).enumerate() {
+            for (x, (ca, cb)) in a.iter().zip(b).enumerate() {
+                if ca.attr == cb.attr {
+                    continue;
+                }
+                prop_assert!(!empty);
+                prop_assert_eq!(ca.attr, with_highlight(cb.attr));
+                prop_assert!(!cb.attr.contains(A_REVERSE));
+                let (y, x) = (y as i32, x as i32);
+                prop_assert!(
+                    y == row || (col_start..col_end).contains(&x),
+                    "({}, {}) highlighted, cursor row {} column {}..{}", y, x, row, col_start, col_end
+                );
+            }
+        }
+    }
+
     /// Transposing twice gives back the original table.
     #[test]
     fn transpose_is_an_involution(value in arb_json()) {

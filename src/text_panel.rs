@@ -4,7 +4,7 @@ use crate::bindings::KeyBindings;
 use crate::history::History;
 use crate::kill_ring::KillRing;
 use crate::point::Point;
-use crate::screen::{A_REVERSE, Attr, Region, Screen};
+use crate::screen::{A_NORMAL, A_REVERSE, Attr, Region, Screen};
 
 /// Static, possibly multi-line text.
 #[derive(Clone, Debug, Default)]
@@ -20,7 +20,7 @@ impl TextPanel {
         TextPanel {
             region: Region::default(),
             content: content.to_string(),
-            attr: 0,
+            attr: A_NORMAL,
             clear_first,
         }
     }
@@ -33,7 +33,8 @@ impl TextPanel {
         if self.clear_first {
             let blank = " ".repeat(self.region.width().max(0) as usize);
             for i in 0..self.region.height() {
-                self.region.putstr(screen, Point::new(i, 0), &blank, 0);
+                self.region
+                    .putstr(screen, Point::new(i, 0), &blank, A_NORMAL);
             }
         }
         for (i, line) in self.content.lines().enumerate() {
@@ -298,7 +299,7 @@ impl TextEditPanel {
 
     pub fn draw(&self, screen: &mut Screen) {
         self.region
-            .putstr_chars(screen, Point::ZERO, &self.content, 0);
+            .putstr_chars(screen, Point::ZERO, &self.content, A_NORMAL);
         if self.active {
             self.region
                 .chgat(screen, Point::new(0, self.cursor as i32), 1, A_REVERSE);

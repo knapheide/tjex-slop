@@ -5,14 +5,16 @@ use std::time::Duration;
 
 use clap::Parser;
 use crossterm::event::{self, Event as TermEvent, KeyEventKind};
-use crossterm::style::{Attribute, Color, Print, SetAttribute, SetForegroundColor};
+use crossterm::style::{
+    Attribute, Color, Print, SetAttribute, SetBackgroundColor, SetForegroundColor,
+};
 use crossterm::{cursor, execute, queue, terminal};
 
 use tjex::app::{Tjex, Ui, default_bindings_info};
 use tjex::config::Config;
 use tjex::keys::key_name;
 use tjex::point::Point;
-use tjex::screen::{A_BOLD, A_DIM, A_REVERSE, A_UNDERLINE, Attr, Cell, Screen, pair_number};
+use tjex::screen::{self, A_BOLD, A_DIM, A_REVERSE, A_UNDERLINE, Attr, Cell, Screen};
 use tjex::tempfiles::TmpFiles;
 
 /// A tabular json explorer.
@@ -75,13 +77,21 @@ impl TerminalUi {
             (A_UNDERLINE, Attribute::Underlined),
             (A_REVERSE, Attribute::Reverse),
         ] {
-            if attr & flag != 0 {
+            if attr.contains(flag) {
                 queue!(self.out, SetAttribute(a))?;
             }
         }
-        match pair_number(attr) {
-            0 => {}
-            c => queue!(self.out, SetForegroundColor(Color::AnsiValue(c)))?,
+        if let Some(c) = attr.fg {
+            queue!(self.out, SetForegroundColor(Color::AnsiValue(c)))?;
+        }
+        match attr.bg {
+            None => {}
+            Some(screen::Color::Ansi(c)) => {
+                queue!(self.out, SetBackgroundColor(Color::AnsiValue(c)))?
+            }
+            Some(screen::Color::Rgb(r, g, b)) => {
+                queue!(self.out, SetBackgroundColor(Color::Rgb { r, g, b }))?
+            }
         }
         Ok(())
     }

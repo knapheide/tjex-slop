@@ -1,5 +1,9 @@
 //! Integration tests driven by the json files in `tests/cases`.
 //!
+//! An `expect` step compares the screen text (`content`) and, if given,
+//! which cells have a background color (`backgrounds`: `#` for cells with a
+//! background, `.` otherwise).
+//!
 //! Run with `TJEX_UPDATE_CASES=1` (optionally `TJEX_UPDATE_PATTERN=<regex>`)
 //! to update the expected screen contents.
 
@@ -24,6 +28,7 @@ struct TestUi {
     pending_keys: VecDeque<String>,
     started: Option<Instant>,
     screen: Vec<String>,
+    backgrounds: Vec<String>,
     update: bool,
     done: bool,
 }
@@ -60,11 +65,22 @@ impl Ui for TestUi {
                     let expected: Option<Vec<String>> = command
                         .get("content")
                         .and_then(|c| serde_json::from_value(c.clone()).ok());
-                    if start.elapsed() < timeout() && expected.as_ref() != Some(&self.screen) {
+                    let expected_backgrounds: Option<Vec<String>> = command
+                        .get("backgrounds")
+                        .and_then(|c| serde_json::from_value(c.clone()).ok());
+                    let backgrounds_match = command.get("backgrounds").is_none()
+                        || expected_backgrounds.as_ref() == Some(&self.backgrounds);
+                    if start.elapsed() < timeout()
+                        && (expected.as_ref() != Some(&self.screen) || !backgrounds_match)
+                    {
                         return None;
                     }
                     if self.update {
                         command["content"] = serde_json::to_value(&self.screen).unwrap();
+                        if command.get("backgrounds").is_some() {
+                            command["backgrounds"] =
+                                serde_json::to_value(&self.backgrounds).unwrap();
+                        }
                     } else {
                         assert_eq!(
                             expected.as_ref(),
@@ -73,6 +89,15 @@ impl Ui for TestUi {
                             self.index,
                             self.screen.join("\n")
                         );
+                        if command.get("backgrounds").is_some() {
+                            assert_eq!(
+                                expected_backgrounds.as_ref(),
+                                Some(&self.backgrounds),
+                                "background mismatch in command {}:\n{}",
+                                self.index,
+                                self.backgrounds.join("\n")
+                            );
+                        }
                     }
                 }
                 _ => {}
@@ -92,6 +117,15 @@ impl Ui for TestUi {
 
     fn present(&mut self, screen: &Screen) {
         self.screen = screen.lines();
+        self.backgrounds = screen
+            .rows()
+            .iter()
+            .map(|row| {
+                row.iter()
+                    .map(|c| if c.attr.bg.is_some() { '#' } else { '.' })
+                    .collect()
+            })
+            .collect();
     }
 }
 
@@ -173,6 +207,7 @@ fn run_case(path: &Path, update: bool) -> bool {
         pending_keys: VecDeque::new(),
         started: None,
         screen: Vec::new(),
+        backgrounds: Vec::new(),
         update,
         done: false,
     };

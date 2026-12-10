@@ -6,12 +6,13 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use indexmap::IndexMap;
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 
 use crate::bindings::FunctionInfo;
 use crate::error::{Result, TjexError};
 use crate::json::dumps_str;
 use crate::keys::reverse_alias;
+use crate::screen::Color;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
@@ -24,6 +25,44 @@ pub struct Config {
     pub append_history_command: String,
     pub start_at_prompt: bool,
     pub jq_command: String,
+    #[serde(deserialize_with = "deserialize_color")]
+    pub highlight_background: Color,
+}
+
+/// Parse a color: a number 0-255 (one of the terminal's 256 colors) or
+/// `"#rrggbb"`.
+pub fn parse_color(s: &str) -> std::result::Result<Color, String> {
+    let err = || format!("invalid color {s:?}: expected 0-255 or \"#rrggbb\"");
+    if let Some(hex) = s.strip_prefix('#') {
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(err());
+        }
+        let n = u32::from_str_radix(hex, 16).map_err(|_| err())?;
+        Ok(Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8))
+    } else {
+        s.parse().map(Color::Ansi).map_err(|_| err())
+    }
+}
+
+fn format_color(color: Color) -> String {
+    match color {
+        Color::Ansi(c) => c.to_string(),
+        Color::Rgb(r, g, b) => format!("\"#{r:02x}{g:02x}{b:02x}\""),
+    }
+}
+
+fn deserialize_color<'de, D: Deserializer<'de>>(d: D) -> std::result::Result<Color, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Raw {
+        Int(i64),
+        Str(String),
+    }
+    let s = match Raw::deserialize(d)? {
+        Raw::Int(i) => i.to_string(),
+        Raw::Str(s) => s,
+    };
+    parse_color(&s).map_err(serde::de::Error::custom)
 }
 
 impl Default for Config {
@@ -37,6 +76,7 @@ impl Default for Config {
                 .to_string(),
             start_at_prompt: false,
             jq_command: "jq".to_string(),
+            highlight_background: Color::Ansi(236),
         }
     }
 }
@@ -66,6 +106,13 @@ For many setups, this wont work though.",
         "On startup, focus the jq prompt instead of the table panel",
     ),
     ("jq_command", "Name of or full path to the jq executable"),
+    (
+        "highlight_background",
+        "Background of the selected row and column while highlight_cross (h) is on:
+a number 0-255 (one of the terminal's 256 colors) or \"#rrggbb\".
+The default, 236, is a slightly lighter background on dark themes.
+For light themes, try e.g. 254 or \"#e8e8e8\".",
+    ),
 ];
 
 fn base64(data: &[u8]) -> String {
@@ -163,6 +210,7 @@ pub fn make_example_config(bindings: &[(&str, Vec<FunctionInfo>)]) -> String {
             "append_history_command" => Some(dumps_str(&defaults.append_history_command)),
             "start_at_prompt" => Some(defaults.start_at_prompt.to_string()),
             "jq_command" => Some(dumps_str(&defaults.jq_command)),
+            "highlight_background" => Some(format_color(defaults.highlight_background)),
             _ => unreachable!(),
         };
         res += "\n\n";
@@ -258,5 +306,24 @@ mod tests {
         let config = Config::from_toml(&uncommented).unwrap();
         assert_eq!(config.copy_command.as_deref(), Some(""));
         assert_eq!(config.max_cell_width, 50);
+        assert_eq!(config.highlight_background, Color::Ansi(236));
+    }
+
+    #[test]
+    fn highlight_background_parses() {
+        let parse = |s: &str| {
+            Config::from_toml(&format!("highlight_background = {s}"))
+                .map(|c| c.highlight_background)
+        };
+        assert_eq!(parse("0").unwrap(), Color::Ansi(0));
+        assert_eq!(parse("254").unwrap(), Color::Ansi(254));
+        assert_eq!(parse("\"17\"").unwrap(), Color::Ansi(17));
+        assert_eq!(parse("\"#1a2B3c\"").unwrap(), Color::Rgb(0x1a, 0x2b, 0x3c));
+        for bad in ["256", "-1", "\"#12345\"", "\"#12345g\"", "\"grey\"", "true"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+        for color in [Color::Ansi(236), Color::Rgb(0, 0x80, 0xff)] {
+            assert_eq!(parse(&format_color(color)).unwrap(), color);
+        }
     }
 }
