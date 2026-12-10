@@ -311,7 +311,7 @@ mod tests {
         let mut screen = Screen::new(Point::new(1, 6));
         let region = Region::new(Point::ZERO, screen.size()).with_offset(Point::new(0, 1));
         let attr = A_BOLD | color_pair(COLOR_GREEN);
-        region.insstr(&mut screen, Point::new(0, 1), "abcdef", attr);
+        region.putstr(&mut screen, Point::new(0, 1), "abcdef", attr);
         region.set_background(&mut screen, Point::new(0, 0), 3, Color::Ansi(236));
         let expected = with_background(attr, Color::Ansi(236));
         let attrs: Vec<Attr> = screen.rows()[0].iter().map(|c| c.attr).collect();
