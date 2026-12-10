@@ -61,10 +61,10 @@
       "timeout": 1,
       "content": [
         "↓     basic edge  neg   pos    mix       str                ",
-        "0 {…}   0x0 -0x80 -0x81    0x1       0x1 0x10               ",
-        "1 {…}   0x1  0x7f   0x0   0x10 2.5000000 255                ",
-        "2 {…}  0xff null  null  0x1000      -0x3 null               ",
-        "3 {…}  -0x1                                                 ",
+        "0 {…}  0x0  -0x80 -0x81    0x1  0x1      0x10               ",
+        "1 {…}  0x1   0x7f   0x0   0x10 2.5000000 255                ",
+        "2 {…} 0xff  null  null  0x1000 -0x3      null               ",
+        "3 {…} -0x1                                                  ",
         "                                                            ",
         ">                                                           ",
         "                                                            "
@@ -79,9 +79,9 @@
       "timeout": 1,
       "content": [
         "↓     basic edge neg   pos    mix       str                 ",
-        "0 {…} 0x000 0x80 0xf7f 0x0001       0x1 0x10                ",
+        "0 {…} 0x000 0x80 0xf7f 0x0001 0x1       0x10                ",
         "1 {…} 0x001 0x7f 0x000 0x0010 2.5000000 255                 ",
-        "2 {…} 0x0ff null null  0x1000       0xd null                ",
+        "2 {…} 0x0ff null null  0x1000 0xd       null                ",
         "3 {…} 0xfff                                                 ",
         "                                                            ",
         ">                                                           ",
@@ -97,10 +97,10 @@
       "timeout": 1,
       "content": [
         "↓     basic edge  neg   pos    mix       str                ",
-        "0 {…}   0x0 -0x80 -0x81    0x1       0x1 0x10               ",
-        "1 {…}   0x1  0x7f   0x0   0x10 2.5000000 255                ",
-        "2 {…}  0xff null  null  0x1000      -0x3 null               ",
-        "3 {…}  -0x1                                                 ",
+        "0 {…}  0x0  -0x80 -0x81    0x1  0x1      0x10               ",
+        "1 {…}  0x1   0x7f   0x0   0x10 2.5000000 255                ",
+        "2 {…} 0xff  null  null  0x1000 -0x3      null               ",
+        "3 {…} -0x1                                                  ",
         "                                                            ",
         ">                                                           ",
         "                                                            "
@@ -133,9 +133,9 @@
       "timeout": 1,
       "content": [
         "↓     basic edge neg   pos    mix       str                 ",
-        "0 {…} 0x000 0x80 0xf7f 0x0001       0x1 0x10                ",
+        "0 {…} 0x000 0x80 0xf7f 0x0001 0x1       0x10                ",
         "1 {…} 0x001 0x7f 0x000 0x0010 2.5000000 255                 ",
-        "2 {…} 0x0ff null null  0x1000       0xd null                ",
+        "2 {…} 0x0ff null null  0x1000 0xd       null                ",
         "3 {…} 0xfff                                                 ",
         "                                                            ",
         ">                                                           ",
