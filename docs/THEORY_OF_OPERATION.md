@@ -248,10 +248,30 @@ The top-left corner cell of the table is filled with an arrow pointing to
 the outer keys: `↓↓↓` (row headers) or `→→→` (column headers, i.e.
 transposed).
 
+### Highlighting the row and column
+
+`h` toggles `TablePanel::highlight_cross`, a per-session setting (not
+remembered per filter). While it is on and the table is active,
+`TablePanel::draw` gives the cursor's row and column on screen (so in a
+transposed table, a data column and a data row) the background color
+`highlight_background` from the config, after the cells are drawn and before
+the cursor. The row band also covers the row header, empty cells and the gaps
+between columns; the column band covers the column header.
+`Region::set_background` only replaces the background (`Attr::bg`) of each
+cell, so text colors and bold stay. The cursor is drawn last with
+`A_REVERSE`, replacing the whole style, so it looks as before.
+
+`Attr` is a struct of flags (bold, dim, underline, reverse), an optional
+foreground color (one of the terminal's 256) and an optional background
+`Color` (one of the 256, or 24-bit RGB). Styles are combined with `|`: flags
+are merged, and a color on the right replaces one on the left.
+`TerminalUi::write_attr` in `main.rs` emits the background with crossterm's
+`SetBackgroundColor`.
+
 ## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
 
 Table actions that don't change data (cursor movement, width changes,
-integer display format, transposing) are
+integer display format, transposing, highlighting) are
 handled locally by `TablePanel::do_action`. All others are handled in
 `Tjex::do_table` by rewriting the prompt:
 
@@ -424,14 +444,18 @@ tables (`hotkey_table`).
     valid and select the right thing when run through real jq (skipped if
     jq is missing, unless `TJEX_REQUIRE_ALL_JQS` is set);
   * `proptest_ui.rs`: key naming, that every bound function is reachable
-    from some key, that the table cursor stays visible, and that the whole
+    from some key, that the table cursor stays visible, that the row and
+    column highlight only changes backgrounds on the cursor's row and
+    column, and that the whole
     app survives random key sequences.
 * **`tests/integration_test.rs`** runs the real `Tjex` with a scripted
   `TestUi` against JSON case files in `tests/cases/integration_*.json`. Each
   case specifies a screen size, inputs, an optional config (e.g. a different
   `jq_command`), and a list of `input` / `type` / `sleep` / `expect` steps;
-  `expect` compares the full screen text, retrying until a timeout since jq
-  is asynchronous. Cases for an uninstalled jq implementation are skipped
+  `expect` compares the full screen text (and, if the step has
+  `backgrounds`, a `#`/`.` mask of the cells with a background color),
+  retrying until a timeout since jq is asynchronous. Cases for an
+  uninstalled jq implementation are skipped
   unless `TJEX_REQUIRE_ALL_JQS` is set (as in CI). Run with
   `TJEX_UPDATE_CASES=1` (optionally `TJEX_UPDATE_PATTERN=<regex>`) to
   re-record expected screens.

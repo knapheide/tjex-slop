@@ -13,7 +13,9 @@ use serde_json::Value;
 use crate::bindings::KeyBindings;
 use crate::json::{dumps, dumps_str};
 use crate::point::Point;
-use crate::screen::{A_BOLD, A_DIM, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair};
+use crate::screen::{
+    A_BOLD, A_DIM, A_NORMAL, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair,
+};
 
 const INDENT: usize = 2;
 const TAB_WIDTH: usize = 8;
@@ -21,7 +23,10 @@ const TAB_WIDTH: usize = 8;
 const HORIZONTAL_STEP: i32 = 8;
 
 const ATTR_PUNCT: Attr = A_BOLD;
-const ATTR_KEY: Attr = A_BOLD | color_pair(COLOR_BLUE);
+const ATTR_KEY: Attr = Attr {
+    fg: Some(COLOR_BLUE),
+    ..A_BOLD
+};
 const ATTR_STRING: Attr = color_pair(COLOR_GREEN);
 const ATTR_NULL: Attr = A_DIM;
 
@@ -228,7 +233,7 @@ impl RawDoc {
                     let text = &s[begin..end];
                     let text = text.strip_suffix('\r').unwrap_or(text);
                     let mut b = LineBuilder::new(true);
-                    b.push(text, 0);
+                    b.push(text, A_NORMAL);
                     out.push(b.finish());
                 }
             }
@@ -263,11 +268,11 @@ impl RawDoc {
 
     fn line_start(context: Context) -> LineBuilder {
         let mut b = LineBuilder::new(context.sanitize);
-        b.push(&" ".repeat(context.depth * INDENT), 0);
+        b.push(&" ".repeat(context.depth * INDENT), A_NORMAL);
         if let Some(key) = context.key {
             b.push(&dumps_str(key), ATTR_KEY);
             b.push(":", ATTR_PUNCT);
-            b.push(" ", 0);
+            b.push(" ", A_NORMAL);
         }
         b
     }
@@ -315,7 +320,7 @@ impl RawDoc {
                     b.push(open, ATTR_PUNCT);
                     b.push(close, ATTR_PUNCT);
                 }
-                _ => b.push(&dumps(v), 0),
+                _ => b.push(&dumps(v), A_NORMAL),
             }
             Self::comma(&mut b, context);
             out.push(b.finish());
@@ -360,7 +365,7 @@ impl RawDoc {
             *skip -= 1;
         } else {
             let mut b = LineBuilder::new(context.sanitize);
-            b.push(&" ".repeat(context.depth * INDENT), 0);
+            b.push(&" ".repeat(context.depth * INDENT), A_NORMAL);
             b.push(close, ATTR_PUNCT);
             Self::comma(&mut b, context);
             out.push(b.finish());
@@ -580,10 +585,10 @@ mod tests {
         assert_eq!(
             d.lines(1, 1)[0],
             vec![
-                ("  ".to_string(), 0),
+                ("  ".to_string(), A_NORMAL),
                 ("\"k\"".to_string(), ATTR_KEY),
                 (":".to_string(), ATTR_PUNCT),
-                (" ".to_string(), 0),
+                (" ".to_string(), A_NORMAL),
                 ("\"v\"".to_string(), ATTR_STRING),
             ]
         );
@@ -597,7 +602,7 @@ mod tests {
             texts(&d.lines(0, 5)),
             ["a       b \"q\"", "^[[31m<U+009B>", ""]
         );
-        assert_eq!(d.lines(0, 1)[0][0].1, 0);
+        assert_eq!(d.lines(0, 1)[0][0].1, A_NORMAL);
         assert_eq!(d.text(), "a\tb \"q\"\r\n\x1b[31m\u{9b}\n");
     }
 

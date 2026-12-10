@@ -196,6 +196,7 @@ impl Tjex {
             table_bindings: table_bindings(),
             raw_view_bindings: raw_view_bindings(),
         };
+        tjex.table.highlight_background = tjex.config.highlight_background;
         tjex.apply_config_bindings()?;
         Ok(tjex)
     }

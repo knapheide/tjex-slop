@@ -3,7 +3,7 @@ use tjex::json_table::{
     key_to_table_cell, to_table_cell,
 };
 use tjex::point::Point;
-use tjex::screen::{Region, Screen};
+use tjex::screen::{A_NORMAL, Region, Screen};
 
 fn cell_to_string(
     formatter: &JsonCellFormatter,
@@ -12,7 +12,15 @@ fn cell_to_string(
 ) -> String {
     let mut screen = Screen::new(Point::new(1, 1000));
     let region = Region::new(Point::ZERO, screen.size());
-    formatter.draw(cell, &mut screen, &region, Point::ZERO, max_width, 0, false);
+    formatter.draw(
+        cell,
+        &mut screen,
+        &region,
+        Point::ZERO,
+        max_width,
+        A_NORMAL,
+        false,
+    );
     screen.lines()[0].trim_end().to_string()
 }
 
@@ -264,7 +272,15 @@ fn hex_keeps_headers_decimal() {
         let formatter = JsonCellFormatter::with_int_format(&header, &cells, 8, int_format);
         let mut screen = Screen::new(Point::new(1, 100));
         let region = Region::new(Point::ZERO, screen.size());
-        formatter.draw(&header, &mut screen, &region, Point::ZERO, None, 0, true);
+        formatter.draw(
+            &header,
+            &mut screen,
+            &region,
+            Point::ZERO,
+            None,
+            A_NORMAL,
+            true,
+        );
         assert_eq!(screen.lines()[0].trim_end(), "255", "{int_format:?}");
     }
 
@@ -423,12 +439,20 @@ fn underlined(formatter: &JsonCellFormatter, cell: &TableCell) -> String {
     use tjex::screen::{A_DIM, A_UNDERLINE};
     let mut screen = Screen::new(Point::new(1, 20));
     let region = Region::new(Point::ZERO, screen.size());
-    formatter.draw(cell, &mut screen, &region, Point::ZERO, None, 0, false);
+    formatter.draw(
+        cell,
+        &mut screen,
+        &region,
+        Point::ZERO,
+        None,
+        A_NORMAL,
+        false,
+    );
     let width = formatter.final_width(None) as usize;
     screen.rows()[0][..width]
         .iter()
         .map(|c| {
-            if c.attr & (A_DIM | A_UNDERLINE) == A_DIM | A_UNDERLINE {
+            if c.attr.contains(A_DIM | A_UNDERLINE) {
                 '_'
             } else {
                 c.ch
