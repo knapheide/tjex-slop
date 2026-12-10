@@ -1,7 +1,8 @@
 //! A curses-like character buffer and rectangular regions on it.
 //!
-//! Drawing follows curses' `insstr` semantics: inserting a string shifts the
-//! rest of the line to the right, and whatever falls off the end is lost.
+//! Drawing overwrites: `putstr` replaces the cells it covers and leaves the
+//! rest of the line untouched. Anything outside the screen or region is
+//! clipped (unlike curses `addstr`, nothing wraps to the next line).
 
 use crate::point::Point;
 
@@ -85,7 +86,7 @@ impl Screen {
             .collect()
     }
 
-    pub fn insstr(&mut self, pos: Point, s: &[char], attr: Attr) {
+    pub fn putstr(&mut self, pos: Point, s: &[char], attr: Attr) {
         let len = s.len() as i32;
         if !(self.size.y > pos.y && pos.y >= 0 && self.size.x > pos.x && pos.x > -len) {
             return;
@@ -94,8 +95,9 @@ impl Screen {
         let end = len.min(self.size.x - pos.x) as usize;
         let x = pos.x.max(0) as usize;
         let row = &mut self.rows[pos.y as usize];
-        row.splice(x..x, s[start..end].iter().map(|&ch| Cell { ch, attr }));
-        row.truncate(self.size.x as usize);
+        for (cell, &ch) in row[x..].iter_mut().zip(&s[start..end]) {
+            *cell = Cell { ch, attr };
+        }
     }
 
     pub fn chgat(&mut self, pos: Point, width: i32, attr: Attr) {
@@ -149,18 +151,18 @@ impl Region {
         self.size.x
     }
 
-    pub fn insstr(&self, screen: &mut Screen, pos: Point, s: &str, attr: Attr) {
+    pub fn putstr(&self, screen: &mut Screen, pos: Point, s: &str, attr: Attr) {
         let chars: Vec<char> = s.chars().collect();
-        self.insstr_chars(screen, pos, &chars, attr);
+        self.putstr_chars(screen, pos, &chars, attr);
     }
 
-    pub fn insstr_chars(&self, screen: &mut Screen, pos: Point, s: &[char], attr: Attr) {
+    pub fn putstr_chars(&self, screen: &mut Screen, pos: Point, s: &[char], attr: Attr) {
         let p = pos - self.offset;
         let len = s.len() as i32;
         if self.size.y > p.y && p.y >= 0 && self.size.x > p.x && p.x > -len {
             let start = (-p.x).max(0) as usize;
             let end = len.min(self.size.x - p.x) as usize;
-            screen.insstr(self.pos + p.with_x(p.x.max(0)), &s[start..end], attr);
+            screen.putstr(self.pos + p.with_x(p.x.max(0)), &s[start..end], attr);
         }
     }
 
@@ -181,23 +183,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn insstr_shifts_right() {
+    fn putstr_overwrites() {
         let mut screen = Screen::new(Point::new(1, 6));
         let region = Region::new(Point::ZERO, screen.size());
-        region.insstr(&mut screen, Point::new(0, 0), "abc", 0);
-        region.insstr(&mut screen, Point::new(0, 1), "xy", 0);
-        assert_eq!(screen.lines(), vec!["axybc "]);
-        region.insstr(&mut screen, Point::new(0, -1), "123", 0);
-        assert_eq!(screen.lines(), vec!["23axyb"]);
+        region.putstr(&mut screen, Point::new(0, 0), "abc", 0);
+        region.putstr(&mut screen, Point::new(0, 1), "xy", 0);
+        assert_eq!(screen.lines(), vec!["axy   "]);
+        region.putstr(&mut screen, Point::new(0, -1), "123", 0);
+        assert_eq!(screen.lines(), vec!["23y   "]);
+        region.putstr(&mut screen, Point::new(0, 4), "XYZ", 0);
+        assert_eq!(screen.lines(), vec!["23y XY"]);
+    }
+
+    #[test]
+    fn putstr_leaves_text_outside_region() {
+        let mut screen = Screen::new(Point::new(1, 6));
+        Region::new(Point::ZERO, screen.size()).putstr(&mut screen, Point::ZERO, "abcdef", 0);
+        Region::new(Point::new(0, 1), Point::new(1, 2)).putstr(&mut screen, Point::ZERO, "xyz", 0);
+        assert_eq!(screen.lines(), vec!["axydef"]);
     }
 
     #[test]
     fn region_clips() {
         let mut screen = Screen::new(Point::new(2, 8));
         let region = Region::new(Point::new(1, 2), Point::new(1, 3)).with_offset(Point::new(0, 1));
-        region.insstr(&mut screen, Point::new(0, 0), "abcdef", 0);
+        region.putstr(&mut screen, Point::new(0, 0), "abcdef", 0);
         assert_eq!(screen.lines(), vec!["        ", "  bcd   "]);
-        region.insstr(&mut screen, Point::new(1, 0), "abcdef", 0);
+        region.putstr(&mut screen, Point::new(1, 0), "abcdef", 0);
         assert_eq!(screen.lines(), vec!["        ", "  bcd   "]);
     }
 }
