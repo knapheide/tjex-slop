@@ -211,12 +211,12 @@ fn hex_twos_complement_formatter() {
 
 #[test]
 fn hex_mixed_with_floats() {
-    // Hex integers are right-aligned independently of the floats
+    // Hex integers are aligned within their own width, independently of the floats
     check_hex(
         IntFormat::HexSigned,
         50,
         &["1", "2.5", "-3"],
-        &["      0x1", "2.5000000", "     -0x3"],
+        &[" 0x1", "2.5000000", "-0x3"],
         9,
         4,
     );
@@ -224,7 +224,7 @@ fn hex_mixed_with_floats() {
         IntFormat::HexTwosComplement,
         50,
         &["1", "-2.5", "-3"],
-        &["       0x1", "-2.5000000", "       0xd"],
+        &["0x1", "-2.5000000", "0xd"],
         10,
         4,
     );
@@ -416,4 +416,38 @@ fn transpose_and_int_format_commute() {
         assert_eq!(first_format.col_formatters, first_transpose.col_formatters);
         assert_eq!(first_format.int_format, format);
     }
+}
+
+/// Which cells of a drawn number carry the dim underline of leading padding.
+fn underlined(formatter: &JsonCellFormatter, cell: &TableCell) -> String {
+    use tjex::screen::{A_DIM, A_UNDERLINE};
+    let mut screen = Screen::new(Point::new(1, 20));
+    let region = Region::new(Point::ZERO, screen.size());
+    formatter.draw(cell, &mut screen, &region, Point::ZERO, None, 0, false);
+    let width = formatter.final_width(None) as usize;
+    screen.rows()[0][..width]
+        .iter()
+        .map(|c| {
+            if c.attr & (A_DIM | A_UNDERLINE) == A_DIM | A_UNDERLINE {
+                '_'
+            } else {
+                c.ch
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn hex_padding_underlined_like_decimal() {
+    let cells = to_cells(&["1", "-4096", "2.5"]);
+    let decimal = JsonCellFormatter::new(&cells, 8);
+    let rendered: Vec<String> = cells.iter().map(|c| underlined(&decimal, c)).collect();
+    assert_eq!(
+        rendered,
+        ["___ 1        ", "-4096        ", "___ 2.5000000"]
+    );
+
+    let hex = hex_formatter(IntFormat::HexSigned, &cells);
+    let rendered: Vec<String> = cells.iter().map(|c| underlined(&hex, c)).collect();
+    assert_eq!(rendered, ["___ 0x1  ", "-0x1000  ", "2.5000000"]);
 }
