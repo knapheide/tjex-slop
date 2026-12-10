@@ -12,6 +12,7 @@ pub mod keys;
 pub mod kill_ring;
 pub mod log;
 pub mod point;
+pub mod raw_view;
 pub mod screen;
 pub mod table_panel;
 pub mod tempfiles;

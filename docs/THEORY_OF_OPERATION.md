@@ -36,6 +36,7 @@ shape the whole design:
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
+| `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel`. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -96,7 +97,7 @@ Two properties fall out of this:
 methods: `next_key`, `idle`, `size`, `present(&Screen)`. `main.rs` provides
 `TerminalUi` (crossterm); the integration tests provide `TestUi`, which feeds
 scripted keys and captures screen text. This is what makes the full
-application testable headlessly (§10).
+application testable headlessly (§13).
 
 ## 5. Running jq (`jq.rs`)
 
@@ -130,7 +131,8 @@ the current/last run (unless `force`, used by `reload`). Otherwise it:
 1. Drops the previous `Pending`, whose `Drop` sets a shared `cancelled` flag
    and kills the child process if it is running.
 2. Spawns a worker thread that runs jq, converts the parsed JSON to a
-   `Table` (`json_to_table`), and sends a `JqResult` over an mpsc channel.
+   `Table` (`json_to_table`) and a `RawDoc` for the raw view (§8), and
+   sends a `JqResult` over an mpsc channel.
 
 The child process is stored in a shared `Arc<Mutex<Option<Child>>>` slot so
 the UI thread can kill it. A cancellation that races with spawn is handled by
@@ -142,7 +144,8 @@ whose run still succeeds discards its result rather than sending it.
 * nothing yet → a result with message `"..."` (`PENDING_MESSAGE`); the
   status line shows `...` but the previous error text and table are kept;
 * a result → the message (empty on success, jq's stderr on failure, `null`
-  for a `null` output) and optionally a new `Table`.
+  for a `null` output) and optionally a new `Table` and `RawDoc`. A `null`
+  output has a `RawDoc` but no `Table`.
 
 `status(true)` blocks for up to 2 s; it is used when toggling from the
 prompt to the table, so the table you switch to reflects what you typed.
@@ -286,7 +289,38 @@ the state for the new prompt (e.g. `select_col` keeps the row, `sort_by_col`
 keeps the column). The effect: entering a cell and pressing `ESC` returns
 the cursor to exactly where you were.
 
-## 8. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
+## 8. The raw view (`raw_view.rs`)
+
+`Tab` (global `toggle_raw_view`) replaces the table with the output of the
+current filter as indented, jq-style highlighted JSON; `Tab` again returns
+to the panel it was opened from (prompt or table). If the output is a single
+string, it is shown as plain text instead: unquoted and unescaped, one line
+per `\n`. Opening it from the prompt waits for the run like `toggle_active`
+and is refused if the latest run has no output.
+
+**Lines on demand.** Outputs can be large, so the lines are never all built.
+`RawDoc::new` runs in the jq worker and records, for every array and object in
+pre-order, its number of lines and the number of containers in its subtree
+(for a string: the offsets of the line starts). `RawDoc::lines(start,
+count)` walks down from the root, skipping whole subtrees by their line
+count, and formats only the requested lines. A redraw therefore costs at
+most a scan over the siblings on the path to the first visible line.
+`RawDoc` keeps the parsed `Value`, so each output is held twice: once as a
+`Table` and once as JSON.
+
+**Safety.** Text in the raw view comes straight from the data, so control
+characters are drawn visibly (`^[`, `^?`, `<U+009B>`) and tabs are expanded;
+nothing from the data reaches the terminal as an escape sequence.
+`copy_content` (`M-w`) copies the unsanitized text.
+
+**Scroll memory.** Like the table's cursor (§7), the scroll offset is
+remembered per filter in `raw_view_history`, independently of whether the
+raw view is open. Changing the filter while it is open (e.g. `ESC`) shows
+the new output at that filter's remembered position. Scrolling right stops
+once the widest visible line fits; the horizontal offset is otherwise left
+alone so that scrolling past short lines doesn't reset it.
+
+## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
 
 `TextEditPanel` is a single-line editor over a `Vec<char>` with emacs
 bindings and horizontal scrolling. The scroll offset is recomputed on every
@@ -307,7 +341,7 @@ history entries.
 backward kills, appended for forward kills); `C-y` yanks, and `M-y`
 immediately after a yank replaces the yanked text with the previous entry.
 
-## 9. Rendering (`screen.rs`, `main.rs`)
+## 10. Rendering (`screen.rs`, `main.rs`)
 
 Panels draw into an in-memory `Screen` (a grid of `Cell { ch, attr }`)
 through `Region`s: rectangles with a scroll offset that clip everything
@@ -328,7 +362,7 @@ only rewrites changed rows, inside a synchronized-update block, so redraws
 are flicker-free and cheap over slow links. Control characters are replaced
 by spaces before output.
 
-## 10. Keys, bindings and configuration
+## 11. Keys, bindings and configuration
 
 **Key names.** `keys::key_name` converts crossterm events into the names
 curses' `keyname` would produce (`"\x07"` for C-g, `KEY_UP`, `kRIT5` for
@@ -338,10 +372,11 @@ when bindings are added and reversed when documentation is generated.
 
 **Dispatch** (`Tjex::handle_key`) is two-level:
 
-1. The active panel's bindings are consulted (prompt or table). In the
-   prompt, an unbound printable character is inserted.
+1. The active panel's bindings are consulted (prompt, table or raw view).
+   In the prompt, an unbound printable character is inserted.
 2. Anything unhandled becomes `Event::Key` and is checked against the
-   global bindings (quit, toggle panel, undo/redo, reload, add to history).
+   global bindings (quit, toggle panel, undo/redo, reload, add to history,
+   toggle raw view).
 
 This is why `⏎` means "enter cell" in the table but "reload" in the prompt,
 and `C-d` deletes a character in the prompt but quits from the table.
@@ -359,7 +394,7 @@ tables (`hotkey_table`).
 (defaults to emitting an OSC 52 escape sequence), `append_history_command`
 (defaults to atuin), `start_at_prompt`, `jq_command`.
 
-## 11. External side effects
+## 12. External side effects
 
 * **Clipboard** (`Config::do_copy`): OSC 52 to stdout by default, otherwise
   `bash -c <copy_command>` with the text on stdin.
@@ -369,7 +404,7 @@ tables (`hotkey_table`).
 * **Debug log**: `--logfile` enables `log::debug` lines (keys, status
   messages, history commands).
 
-## 12. Testing
+## 13. Testing
 
 * **Unit tests** live next to the code (selectors, number formatting,
   key names, kill ring, history, config round-trip).
@@ -404,7 +439,7 @@ tables (`hotkey_table`).
 CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and
 `cargo clippy -D warnings`.
 
-## 13. Known limitations that follow from the design
+## 14. Known limitations that follow from the design
 
 * A filter must produce exactly one JSON value; streams are an error.
 * Input is fully buffered to disk and re-read by jq on every change, so very

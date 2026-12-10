@@ -14,6 +14,7 @@ use tjex::json_table::{
     JsonCellFormatter, TableCell, TableKey, collect_keys, json_to_table, merge_keys, to_table_cell,
 };
 use tjex::point::Point;
+use tjex::raw_view::RawDoc;
 use tjex::screen::{Region, Screen};
 
 /// Draw a single cell and return the line, with trailing blanks removed.
@@ -113,6 +114,37 @@ proptest! {
         let s = dumps(&v);
         let parsed: Value = serde_json::from_str(&s).unwrap();
         prop_assert_eq!(normalize(&parsed), normalize(&v), "{}", s);
+    }
+
+    /// The raw view's text is the value: pretty-printed JSON that parses
+    /// back to it, or the plain string.
+    #[test]
+    fn raw_view_text_roundtrips(v in arb_json()) {
+        let doc = RawDoc::new(v.clone());
+        let text = doc.text();
+        match &v {
+            Value::String(s) => prop_assert_eq!(&text, s),
+            _ => {
+                let parsed: Value = serde_json::from_str(&text).unwrap();
+                prop_assert_eq!(normalize(&parsed), normalize(&v), "{}", text);
+            }
+        }
+    }
+
+    /// Any window of lines of the raw view equals that part of all lines,
+    /// and no line contains a control character.
+    #[test]
+    fn raw_view_windows(v in arb_json(), start in 0usize..40, count in 0usize..10) {
+        let doc = RawDoc::new(v);
+        let all = doc.lines(0, doc.len());
+        prop_assert_eq!(all.len(), doc.len());
+        let end = (start + count).min(all.len()).max(start.min(all.len()));
+        prop_assert_eq!(&doc.lines(start, count)[..], &all[start.min(all.len())..end]);
+        for line in &all {
+            for (text, _) in line {
+                prop_assert!(!text.chars().any(char::is_control), "{:?}", text);
+            }
+        }
     }
 
     /// `dumps_str` is a valid JSON string literal for the input.

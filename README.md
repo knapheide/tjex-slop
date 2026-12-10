@@ -19,6 +19,8 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 `M-o` switches between the table panel and the jq prompt.
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
+`<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json
+(or as plain text, if it is a single string).
 When you are done, exit with `C-g`.
 
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
@@ -55,6 +57,7 @@ cargo install --path .
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
 | `g` <br> `\n` | reload | Re-run the current filter. |
+| `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
 
 ### In Prompt
 | Key | Function | Description |
@@ -105,6 +108,20 @@ cargo install --path .
 | `x` | hex_signed | Toggle: display integers as sign + 0x + absolute value in hexadecimal |
 | `X` | hex_twos_complement | Toggle: display integers as 0x + two's complement in hexadecimal, sign-extended to a common width per column.  |
 | `t` | transpose | Toggle: show the rows as columns and the columns as rows. Remembered per jq filter. The filter is not changed, and row and column actions still act on the rows and columns of the data.  |
+
+### In Raw View
+| Key | Function | Description |
+| --- | --- | --- |
+| `KEY_UP` <br> `p` <br> `C-p` | up |  |
+| `KEY_DOWN` <br> `n` <br> `C-n` | down |  |
+| `KEY_LEFT` <br> `b` <br> `C-b` | left |  |
+| `KEY_RIGHT` <br> `f` <br> `C-f` | right |  |
+| `M-<` | first_line | Jump to first line |
+| `M->` | last_line | Jump to last line |
+| `KEY_NPAGE` | next_page |  |
+| `KEY_PPAGE` | prev_page |  |
+| `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
+| `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
 
 ## Configuration
 
@@ -158,7 +175,6 @@ The hotkey tables above are checked by `cargo test` as well; regenerate them wit
 * Multi-line cells
 * Configurable number formatting
   * More precision for small numbers
-* Raw view
 * Per-panel dirty flag
 * Status message animation (for pending jq process)
 * Nix flake

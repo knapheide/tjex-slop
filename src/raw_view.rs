@@ -1,0 +1,610 @@
+//! The raw view: the current jq output as scrollable, pretty-printed and
+//! highlighted json, or as plain text if it is a single string.
+//!
+//! Lines are generated only for the part that is on screen. [`RawDoc`]
+//! records the number of lines of every array and object, which is enough
+//! to find the value that is shown on a given line without formatting
+//! everything before it.
+
+use std::sync::Arc;
+
+use serde_json::Value;
+
+use crate::bindings::KeyBindings;
+use crate::json::{dumps, dumps_str};
+use crate::point::Point;
+use crate::screen::{A_BOLD, A_DIM, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair};
+
+const INDENT: usize = 2;
+const TAB_WIDTH: usize = 8;
+/// Number of characters scrolled by `left` / `right`.
+const HORIZONTAL_STEP: i32 = 8;
+
+const ATTR_PUNCT: Attr = A_BOLD;
+const ATTR_KEY: Attr = A_BOLD | color_pair(COLOR_BLUE);
+const ATTR_STRING: Attr = color_pair(COLOR_GREEN);
+const ATTR_NULL: Attr = A_DIM;
+
+/// A line of text, as pieces with their attributes.
+pub type Line = Vec<(String, Attr)>;
+
+/// Line counts of an array or object.
+#[derive(Clone, Copy, Debug)]
+struct ContainerSize {
+    /// Number of lines when pretty-printed.
+    lines: usize,
+    /// Number of arrays and objects in the subtree, including this one.
+    containers: usize,
+}
+
+#[derive(Debug)]
+enum Layout {
+    /// A single string, shown as plain text: byte offsets of the line starts.
+    Text(Vec<usize>),
+    /// Every array and object, in pre-order.
+    Json(Vec<ContainerSize>),
+}
+
+/// A jq output, prepared for the raw view.
+#[derive(Debug)]
+pub struct RawDoc {
+    value: Value,
+    layout: Layout,
+}
+
+fn is_container(v: &Value) -> bool {
+    matches!(v, Value::Array(_) | Value::Object(_))
+}
+
+/// Children of an array or object, with their keys if it is an object.
+fn children(v: &Value) -> Box<dyn Iterator<Item = (Option<&String>, &Value)> + '_> {
+    match v {
+        Value::Array(a) => Box::new(a.iter().map(|x| (None, x))),
+        Value::Object(o) => Box::new(o.iter().map(|(k, x)| (Some(k), x))),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+fn is_empty_container(v: &Value) -> bool {
+    match v {
+        Value::Array(a) => a.is_empty(),
+        Value::Object(o) => o.is_empty(),
+        _ => true,
+    }
+}
+
+fn brackets(v: &Value) -> (&'static str, &'static str) {
+    match v {
+        Value::Object(_) => ("{", "}"),
+        _ => ("[", "]"),
+    }
+}
+
+/// Record the sizes of `v` and all containers below it, in pre-order.
+fn measure(v: &Value, sizes: &mut Vec<ContainerSize>) -> usize {
+    if !is_container(v) {
+        return 1;
+    }
+    let index = sizes.len();
+    sizes.push(ContainerSize {
+        lines: 0,
+        containers: 0,
+    });
+    let lines = if is_empty_container(v) {
+        1
+    } else {
+        2 + children(v).map(|(_, x)| measure(x, sizes)).sum::<usize>()
+    };
+    sizes[index] = ContainerSize {
+        lines,
+        containers: sizes.len() - index,
+    };
+    lines
+}
+
+/// Replace control characters (which would otherwise be sent to the
+/// terminal) by a visible representation and expand tabs.
+fn sanitize(s: &str, column: &mut usize, out: &mut String) {
+    for c in s.chars() {
+        match c {
+            '\t' => {
+                let n = TAB_WIDTH - *column % TAB_WIDTH;
+                out.extend(std::iter::repeat_n(' ', n));
+                *column += n;
+            }
+            '\x00'..='\x1f' => {
+                out.push('^');
+                out.push((c as u8 + 64) as char);
+                *column += 2;
+            }
+            '\x7f' => {
+                out.push_str("^?");
+                *column += 2;
+            }
+            c if c.is_control() => {
+                let escaped = format!("<U+{:04X}>", c as u32);
+                *column += escaped.chars().count();
+                out.push_str(&escaped);
+            }
+            c => {
+                out.push(c);
+                *column += 1;
+            }
+        }
+    }
+}
+
+/// Builds [`Line`]s, making sure their text is safe to draw.
+struct LineBuilder {
+    line: Line,
+    column: usize,
+    /// False to keep the text as it is (for copying).
+    sanitize: bool,
+}
+
+impl LineBuilder {
+    fn new(sanitize: bool) -> Self {
+        LineBuilder {
+            line: Line::new(),
+            column: 0,
+            sanitize,
+        }
+    }
+
+    fn push(&mut self, s: &str, attr: Attr) {
+        let mut text = String::new();
+        if self.sanitize {
+            sanitize(s, &mut self.column, &mut text);
+        } else {
+            text.push_str(s);
+        }
+        match self.line.last_mut() {
+            Some((last, a)) if *a == attr => last.push_str(&text),
+            _ => self.line.push((text, attr)),
+        }
+    }
+
+    fn finish(self) -> Line {
+        self.line
+    }
+}
+
+/// Where a value appears in its parent.
+#[derive(Clone, Copy)]
+struct Context<'a> {
+    depth: usize,
+    key: Option<&'a String>,
+    comma: bool,
+    sanitize: bool,
+}
+
+impl RawDoc {
+    pub fn new(value: Value) -> RawDoc {
+        let layout = match &value {
+            Value::String(s) => {
+                let mut starts = vec![0];
+                starts.extend(s.match_indices('\n').map(|(i, _)| i + 1));
+                Layout::Text(starts)
+            }
+            v => {
+                let mut sizes = Vec::new();
+                measure(v, &mut sizes);
+                Layout::Json(sizes)
+            }
+        };
+        RawDoc { value, layout }
+    }
+
+    pub fn value(&self) -> &Value {
+        &self.value
+    }
+
+    /// Total number of lines.
+    pub fn len(&self) -> usize {
+        match &self.layout {
+            Layout::Text(starts) => starts.len(),
+            Layout::Json(sizes) => sizes.first().map_or(1, |s| s.lines),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        false
+    }
+
+    /// Up to `count` lines, starting at line `start`.
+    pub fn lines(&self, start: usize, count: usize) -> Vec<Line> {
+        self.lines_impl(start, count, true)
+    }
+
+    fn lines_impl(&self, start: usize, count: usize, sanitize: bool) -> Vec<Line> {
+        let mut out = Vec::new();
+        match &self.layout {
+            Layout::Text(starts) => {
+                let Value::String(s) = &self.value else {
+                    unreachable!()
+                };
+                for (i, &begin) in starts.iter().enumerate().skip(start).take(count) {
+                    let end = starts.get(i + 1).map_or(s.len(), |&next| next - 1);
+                    let text = &s[begin..end];
+                    let text = text.strip_suffix('\r').unwrap_or(text);
+                    let mut b = LineBuilder::new(true);
+                    b.push(text, 0);
+                    out.push(b.finish());
+                }
+            }
+            Layout::Json(sizes) => {
+                let mut skip = start;
+                let context = Context {
+                    depth: 0,
+                    key: None,
+                    comma: false,
+                    sanitize,
+                };
+                self.emit(sizes, &self.value, 0, context, &mut skip, count, &mut out);
+            }
+        }
+        out
+    }
+
+    /// The whole document as text, as shown.
+    pub fn text(&self) -> String {
+        match &self.value {
+            Value::String(s) => s.clone(),
+            _ => {
+                let lines: Vec<String> = self
+                    .lines_impl(0, self.len(), false)
+                    .into_iter()
+                    .map(|l| l.into_iter().map(|(s, _)| s).collect())
+                    .collect();
+                lines.join("\n")
+            }
+        }
+    }
+
+    fn line_start(context: Context) -> LineBuilder {
+        let mut b = LineBuilder::new(context.sanitize);
+        b.push(&" ".repeat(context.depth * INDENT), 0);
+        if let Some(key) = context.key {
+            b.push(&dumps_str(key), ATTR_KEY);
+            b.push(":", ATTR_PUNCT);
+            b.push(" ", 0);
+        }
+        b
+    }
+
+    fn comma(b: &mut LineBuilder, context: Context) {
+        if context.comma {
+            b.push(",", ATTR_PUNCT);
+        }
+    }
+
+    /// Append the lines of `v` (whose container index is `index`, if it is
+    /// a container) to `out`, after skipping `skip` lines, until `out`
+    /// holds `count` lines.
+    #[allow(clippy::too_many_arguments)]
+    fn emit(
+        &self,
+        sizes: &[ContainerSize],
+        v: &Value,
+        index: usize,
+        context: Context,
+        skip: &mut usize,
+        count: usize,
+        out: &mut Vec<Line>,
+    ) {
+        if out.len() >= count {
+            return;
+        }
+        let lines = if is_container(v) {
+            sizes[index].lines
+        } else {
+            1
+        };
+        if *skip >= lines {
+            *skip -= lines;
+            return;
+        }
+
+        if !is_container(v) || is_empty_container(v) {
+            let mut b = Self::line_start(context);
+            match v {
+                Value::Null => b.push("null", ATTR_NULL),
+                Value::String(_) => b.push(&dumps(v), ATTR_STRING),
+                Value::Array(_) | Value::Object(_) => {
+                    let (open, close) = brackets(v);
+                    b.push(open, ATTR_PUNCT);
+                    b.push(close, ATTR_PUNCT);
+                }
+                _ => b.push(&dumps(v), 0),
+            }
+            Self::comma(&mut b, context);
+            out.push(b.finish());
+            return;
+        }
+
+        let (open, close) = brackets(v);
+        if *skip > 0 {
+            *skip -= 1;
+        } else {
+            let mut b = Self::line_start(context);
+            b.push(open, ATTR_PUNCT);
+            out.push(b.finish());
+        }
+
+        let n = match v {
+            Value::Array(a) => a.len(),
+            Value::Object(o) => o.len(),
+            _ => 0,
+        };
+        let mut child_index = index + 1;
+        for (i, (key, child)) in children(v).enumerate() {
+            if out.len() >= count {
+                return;
+            }
+            let child_context = Context {
+                depth: context.depth + 1,
+                key,
+                comma: i + 1 < n,
+                sanitize: context.sanitize,
+            };
+            self.emit(sizes, child, child_index, child_context, skip, count, out);
+            if is_container(child) {
+                child_index += sizes[child_index].containers;
+            }
+        }
+
+        if out.len() >= count {
+            return;
+        }
+        if *skip > 0 {
+            *skip -= 1;
+        } else {
+            let mut b = LineBuilder::new(context.sanitize);
+            b.push(&" ".repeat(context.depth * INDENT), 0);
+            b.push(close, ATTR_PUNCT);
+            Self::comma(&mut b, context);
+            out.push(b.finish());
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RawViewAction {
+    Up,
+    Down,
+    Left,
+    Right,
+    FirstLine,
+    LastLine,
+    NextPage,
+    PrevPage,
+    FirstCol,
+    CopyContent,
+}
+
+pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
+    use RawViewAction::*;
+    let mut b = KeyBindings::default();
+    b.add(&["KEY_UP", "p", "C-p"], "up", None, Up);
+    b.add(&["KEY_DOWN", "n", "C-n"], "down", None, Down);
+    b.add(&["KEY_LEFT", "b", "C-b"], "left", None, Left);
+    b.add(&["KEY_RIGHT", "f", "C-f"], "right", None, Right);
+    b.add(
+        &["M-<"],
+        "first_line",
+        Some("Jump to first line"),
+        FirstLine,
+    );
+    b.add(&["M->"], "last_line", Some("Jump to last line"), LastLine);
+    b.add(&["KEY_NPAGE"], "next_page", None, NextPage);
+    b.add(&["KEY_PPAGE"], "prev_page", None, PrevPage);
+    b.add(
+        &["KEY_HOME", "C-a"],
+        "first_col",
+        Some("Scroll back to the start of the lines"),
+        FirstCol,
+    );
+    b.add(
+        &["M-w"],
+        "copy_content",
+        Some(
+            "Copy the content as shown to clipboard:\n\
+             pretty-printed json, or the plain value of a string.\n",
+        ),
+        CopyContent,
+    );
+    b
+}
+
+/// Scrollable view of a [`RawDoc`].
+#[derive(Default)]
+pub struct RawViewPanel {
+    pub doc: Option<Arc<RawDoc>>,
+    /// Scroll offset (lines, characters).
+    pub offset: Point,
+    region: Region,
+}
+
+fn line_width(line: &Line) -> i32 {
+    line.iter().map(|(s, _)| s.chars().count() as i32).sum()
+}
+
+impl RawViewPanel {
+    pub fn resize(&mut self, region: Region) {
+        self.region = region;
+        self.clamp();
+    }
+
+    /// Show a new document, scrolled to `offset`.
+    pub fn update(&mut self, doc: Arc<RawDoc>, offset: Point) {
+        self.doc = Some(doc);
+        self.offset = offset;
+        self.clamp();
+    }
+
+    fn len(&self) -> i32 {
+        self.doc.as_ref().map_or(0, |d| d.len() as i32)
+    }
+
+    fn visible_lines(&self) -> Vec<Line> {
+        match &self.doc {
+            None => Vec::new(),
+            Some(doc) => doc.lines(
+                self.offset.y.max(0) as usize,
+                self.region.height().max(0) as usize,
+            ),
+        }
+    }
+
+    /// Keep the scroll offset in range. The horizontal offset is only
+    /// limited by [`RawViewAction::Right`], so that scrolling vertically
+    /// past short lines doesn't change it.
+    pub fn clamp(&mut self) {
+        let max_y = (self.len() - self.region.height()).max(0);
+        self.offset.y = self.offset.y.clamp(0, max_y);
+        self.offset.x = self.offset.x.max(0);
+    }
+
+    /// Scroll right, but not past the end of the widest visible line.
+    fn scroll_right(&mut self) {
+        let widest = self
+            .visible_lines()
+            .iter()
+            .map(line_width)
+            .max()
+            .unwrap_or(0);
+        let max_x = (widest - self.region.width()).max(0);
+        if self.offset.x < max_x {
+            self.offset.x = (self.offset.x + HORIZONTAL_STEP).min(max_x);
+        }
+    }
+
+    /// First and last visible line (counted from 1) and the number of lines.
+    pub fn position(&self) -> (i32, i32, i32) {
+        let len = self.len();
+        let first = (self.offset.y + 1).min(len);
+        let last = (self.offset.y + self.region.height()).min(len);
+        (first, last, len)
+    }
+
+    pub fn draw(&self, screen: &mut Screen) {
+        let region = self.region.with_offset(Point::new(0, self.offset.x));
+        for (y, line) in self.visible_lines().iter().enumerate() {
+            let mut x = 0;
+            for (text, attr) in line {
+                let chars: Vec<char> = text.chars().collect();
+                region.insstr_chars(screen, Point::new(y as i32, x), &chars, *attr);
+                x += chars.len() as i32;
+            }
+        }
+    }
+
+    /// Perform a scrolling action. Returns `false` if `action` is not
+    /// handled by the panel itself.
+    pub fn do_action(&mut self, action: RawViewAction) -> bool {
+        use RawViewAction::*;
+        let page = self.region.height().max(1);
+        match action {
+            Up => self.offset.y -= 1,
+            Down => self.offset.y += 1,
+            Left => self.offset.x -= HORIZONTAL_STEP,
+            Right => self.scroll_right(),
+            FirstLine => self.offset.y = 0,
+            LastLine => self.offset.y = self.len(),
+            NextPage => self.offset.y += page,
+            PrevPage => self.offset.y -= page,
+            FirstCol => self.offset.x = 0,
+            CopyContent => return false,
+        }
+        self.clamp();
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(json: &str) -> RawDoc {
+        RawDoc::new(serde_json::from_str(json).unwrap())
+    }
+
+    fn texts(lines: &[Line]) -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| l.iter().map(|(s, _)| s.as_str()).collect())
+            .collect()
+    }
+
+    #[test]
+    fn pretty_prints() {
+        let d = doc(r#"{"a": [1, 2.5, {}], "b": {"c": null, "d": []}, "e": "x\ny"}"#);
+        let expected = vec![
+            "{",
+            "  \"a\": [",
+            "    1,",
+            "    2.5,",
+            "    {}",
+            "  ],",
+            "  \"b\": {",
+            "    \"c\": null,",
+            "    \"d\": []",
+            "  },",
+            "  \"e\": \"x\\ny\"",
+            "}",
+        ];
+        assert_eq!(d.len(), expected.len());
+        assert_eq!(texts(&d.lines(0, 100)), expected);
+        for start in 0..expected.len() {
+            for count in 0..4 {
+                let end = (start + count).min(expected.len());
+                assert_eq!(texts(&d.lines(start, count)), expected[start..end]);
+            }
+        }
+        assert_eq!(d.text(), expected.join("\n"));
+    }
+
+    #[test]
+    fn scalars() {
+        assert_eq!(texts(&doc("null").lines(0, 5)), ["null"]);
+        assert_eq!(texts(&doc("[]").lines(0, 5)), ["[]"]);
+        assert_eq!(
+            texts(&doc("12345678901234567890123").lines(0, 5)),
+            ["12345678901234567890123"]
+        );
+    }
+
+    #[test]
+    fn highlighting() {
+        let d = doc(r#"{"k": "v"}"#);
+        assert_eq!(
+            d.lines(1, 1)[0],
+            vec![
+                ("  ".to_string(), 0),
+                ("\"k\"".to_string(), ATTR_KEY),
+                (":".to_string(), ATTR_PUNCT),
+                (" ".to_string(), 0),
+                ("\"v\"".to_string(), ATTR_STRING),
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_string() {
+        let d = doc(r#""a\tb \"q\"\r\n\u001b[31m\u009b\n""#);
+        assert_eq!(d.len(), 3);
+        assert_eq!(
+            texts(&d.lines(0, 5)),
+            ["a       b \"q\"", "^[[31m<U+009B>", ""]
+        );
+        assert_eq!(d.lines(0, 1)[0][0].1, 0);
+        assert_eq!(d.text(), "a\tb \"q\"\r\n\x1b[31m\u{9b}\n");
+    }
+
+    #[test]
+    fn control_chars_in_json() {
+        let d = doc(r#"["\u007f\u0085"]"#);
+        assert_eq!(texts(&d.lines(1, 1)), ["  \"^?<U+0085>\""]);
+        assert_eq!(d.text(), "[\n  \"\u{7f}\u{85}\"\n]");
+    }
+}

@@ -1,0 +1,292 @@
+{
+  "description": "Tab toggles the raw view: pretty-printed, highlighted json, or plain text for a single string.\nRight scrolls horizontally, but not past the end of the widest visible line.\nThe scroll position is remembered per jq filter, also when the filter changes while the raw view is open (ESC).\nIt also works for null, which has no table, and returns to the panel it was opened from.",
+  "screen_shape": [
+    10,
+    40
+  ],
+  "inputs": [
+    [
+      {
+        "list": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          {
+            "long": "abcdefghijklmnopqrstuvwxyz0123456789"
+          }
+        ],
+        "obj": {
+          "k": null,
+          "b": true
+        },
+        "s": "first line\n\tindented\u001b[1m"
+      }
+    ]
+  ],
+  "commands": [
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓↓↓↓                                   k",
+        "list […]                                ",
+        "obj  {…}                               n",
+        "s    \"first line\\n\\tindented\\u001b[1m\"  ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        ">                                       ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                                       ",
+        "  \"list\": [                             ",
+        "    1,                                  ",
+        "    2,                                  ",
+        "    3,                                  ",
+        "    4,                                  ",
+        "    5,                                  ",
+        "                                        ",
+        ">                                       ",
+        "                                  1-7/23"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_NPAGE"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "    6,                                  ",
+        "    7,                                  ",
+        "    8,                                  ",
+        "    9,                                  ",
+        "    10,                                 ",
+        "    11,                                 ",
+        "    {                                   ",
+        "                                        ",
+        ">                                       ",
+        "                                 8-14/23"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_RIGHT"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "ong\": \"abcdefghijklmnopqrstuvwxyz0123456",
+        "                                        ",
+        ">                                       ",
+        "                                 9-15/23"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_RIGHT"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        ": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+        "                                        ",
+        ">                                       ",
+        "                                 9-15/23"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓↓↓↓                                   k",
+        "list […]                                ",
+        "obj  {…}                               n",
+        "s    \"first line\\n\\tindented\\u001b[1m\"  ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        ">                                       ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "  \"first line\\n\\tindented\\u001b[1m\"     ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .s                                    ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "first line                              ",
+        "        indented^[[1m                   ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .s                                    ",
+        "                                   1-2/2"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        ": \"abcdefghijklmnopqrstuvwxyz0123456789\"",
+        "                                        ",
+        ">                                       ",
+        "                                 9-15/23"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓↓↓↓                                   k",
+        "list […]                                ",
+        "obj  {…}                               n",
+        "s    \"first line\\n\\tindented\\u001b[1m\"  ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        ">                                       ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": ".obj.k"
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "null                                    ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .obj.k                                ",
+        "null                               1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓↓↓↓                                   k",
+        "list […]                                ",
+        "obj  {…}                               n",
+        "s    \"first line\\n\\tindented\\u001b[1m\"  ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .obj.k                                ",
+        "null                                    "
+      ]
+    }
+  ]
+}
