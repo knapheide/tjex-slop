@@ -33,12 +33,12 @@ impl TextPanel {
         if self.clear_first {
             let blank = " ".repeat(self.region.width().max(0) as usize);
             for i in 0..self.region.height() {
-                self.region.insstr(screen, Point::new(i, 0), &blank, 0);
+                self.region.putstr(screen, Point::new(i, 0), &blank, 0);
             }
         }
         for (i, line) in self.content.lines().enumerate() {
             self.region
-                .insstr(screen, Point::new(i as i32, 0), line, self.attr);
+                .putstr(screen, Point::new(i as i32, 0), line, self.attr);
         }
     }
 }
@@ -298,7 +298,7 @@ impl TextEditPanel {
 
     pub fn draw(&self, screen: &mut Screen) {
         self.region
-            .insstr_chars(screen, Point::ZERO, &self.content, 0);
+            .putstr_chars(screen, Point::ZERO, &self.content, 0);
         if self.active {
             self.region
                 .chgat(screen, Point::new(0, self.cursor as i32), 1, A_REVERSE);

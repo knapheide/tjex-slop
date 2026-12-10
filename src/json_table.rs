@@ -405,20 +405,30 @@ impl JsonCellFormatter {
                 if c.len as i32 > width {
                     let mut s: String = c.s.chars().take((width - 1).max(0) as usize).collect();
                     s.push('…');
-                    region.insstr(screen, pos, &s, a);
+                    region.putstr(screen, pos, &s, a);
                 } else {
-                    region.insstr(screen, pos, &c.s, a);
+                    region.putstr(screen, pos, &c.s, a);
                 }
             }
             TableCell::Num(Num::Int(s)) if !force_left && self.int_format != IntFormat::Decimal => {
+                // Right-aligned within the column's hex width, like decimal
+                // integers within their integer width.
                 let s = self.format_hex(&Hex::from_decimal(s), width as usize);
-                let pad = width - s.chars().count() as i32;
-                region.insstr(
+                let pad = self.hex_width.min(width) - s.chars().count() as i32;
+                region.putstr(
                     screen,
                     pos + Point::new(0, pad),
                     &s,
                     color_pair(COLOR_BLUE) | attr,
                 );
+                if pad > 1 {
+                    region.chgat(
+                        screen,
+                        pos,
+                        pad - 1,
+                        color_pair(COLOR_BLUE) | A_DIM | A_UNDERLINE | attr,
+                    );
+                }
             }
             TableCell::Num(v) => {
                 let neg = self.negative as i32;
@@ -445,7 +455,7 @@ impl JsonCellFormatter {
                             format!("{:.*}", fw as usize, f)
                         }
                     };
-                    region.insstr(screen, pos + pad, &s, blue);
+                    region.putstr(screen, pos + pad, &s, blue);
                     let underscores = neg + integer_width - v.is_negative() as i32 - digits;
                     if !force_left && underscores > 1 {
                         region.chgat(
@@ -461,7 +471,7 @@ impl JsonCellFormatter {
                         .min(width - neg - 4 - self.exponent_width)
                         .max(0);
                     let s = v.format_exp(precision as usize);
-                    region.insstr(screen, pos + Point::new(0, nonneg_pad), &s, blue);
+                    region.putstr(screen, pos + Point::new(0, nonneg_pad), &s, blue);
                 }
             }
         }
