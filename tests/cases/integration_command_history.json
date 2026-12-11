@@ -1,5 +1,5 @@
 {
-  "description": "In the prompt, return adds the filter to the command history, moving an existing copy to the newest position.\nUp and down browse the history; going down past the newest entry restores the typed draft.",
+  "description": "In the prompt, return adds the filter to the command history, moving an existing copy to the newest position.\nUp and down browse the history; going down past the newest entry restores the typed draft.\nAn entry identical to the current prompt is skipped, e.g. the filter that was just submitted.",
   "screen_shape": [
     6,
     40
@@ -183,26 +183,26 @@
       "timeout": 1,
       "content": [
         "↓                                       ",
-        "0 1                                     ",
-        "1 2                                     ",
+        "c 3                                     ",
         "                                        ",
-        "> .a                                    ",
+        "                                        ",
+        "> .b                                    ",
         "                                        "
       ]
     },
     {
       "op": "input",
-      "key": "KEY_UP"
+      "key": "KEY_DOWN"
     },
     {
       "op": "expect",
       "timeout": 1,
       "content": [
         "↓                                       ",
-        "c 3                                     ",
+        "0 1                                     ",
+        "1 2                                     ",
         "                                        ",
-        "                                        ",
-        "> .b                                    ",
+        "> .a                                    ",
         "                                        "
       ]
     }

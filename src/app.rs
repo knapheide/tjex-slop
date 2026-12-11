@@ -338,7 +338,7 @@ impl Tjex {
                 }
             }
             PromptAction::HistoryNext => {
-                if let Some(command) = self.command_history.newer() {
+                if let Some(command) = self.command_history.newer(&self.prompt.content()) {
                     let command = command.to_string();
                     self.prompt.set_content(&command);
                 }
