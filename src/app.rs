@@ -7,6 +7,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::bindings::{FunctionInfo, KeyBindings};
+use crate::command_history::CommandHistory;
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
 use crate::jq::{
@@ -134,6 +135,7 @@ pub struct Tjex {
     jq: Jq,
     current_command: String,
     table_cursor_history: HashMap<String, TableState>,
+    command_history: CommandHistory,
     bindings: KeyBindings<GlobalAction>,
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
@@ -164,6 +166,7 @@ impl Tjex {
             active: Active::Table,
             current_command: command.to_string(),
             table_cursor_history: HashMap::new(),
+            command_history: CommandHistory::default(),
             bindings: global_bindings(),
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
@@ -323,11 +326,29 @@ impl Tjex {
     }
 
     fn do_prompt(&mut self, action: PromptAction) -> Result<Option<Event>> {
-        if action == PromptAction::Copy {
-            self.config.do_copy(&self.prompt.content())?;
-            return Ok(Some(Event::Status("Copied.".to_string())));
+        match action {
+            PromptAction::Copy => {
+                self.config.do_copy(&self.prompt.content())?;
+                return Ok(Some(Event::Status("Copied.".to_string())));
+            }
+            PromptAction::HistoryPrev => {
+                if let Some(command) = self.command_history.older(&self.prompt.content()) {
+                    let command = command.to_string();
+                    self.prompt.set_content(&command);
+                }
+            }
+            PromptAction::HistoryNext => {
+                if let Some(command) = self.command_history.newer() {
+                    let command = command.to_string();
+                    self.prompt.set_content(&command);
+                }
+            }
+            PromptAction::Submit => {
+                self.command_history.push(&self.prompt.content());
+                return Ok(Some(Event::Key("\n".to_string())));
+            }
+            _ => self.prompt.do_action(action),
         }
-        self.prompt.do_action(action);
         Ok(None)
     }
 
