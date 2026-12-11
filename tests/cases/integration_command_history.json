@@ -1,5 +1,5 @@
 {
-  "description": "In the prompt, return adds the filter to the command history, moving an existing copy to the newest position.\nUp and down browse the history; going down past the newest entry restores the typed draft.\nAn entry identical to the current prompt is skipped, e.g. the filter that was just submitted.",
+  "description": "In the prompt, return adds the filter to the command history, moving an existing copy to the newest position.\nUp and down browse the history; going down past the newest entry restores the typed draft.\nThe newest entry is skipped if it is identical to the current prompt, e.g. the filter that was just submitted.",
   "screen_shape": [
     6,
     40
