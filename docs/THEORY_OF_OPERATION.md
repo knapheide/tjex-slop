@@ -318,13 +318,14 @@ the cursor to exactly where you were.
 ## 8. The raw view (`raw_view.rs`)
 
 `Tab` (global `toggle_raw_view`) replaces the table with the output of the
-current filter as indented, jq-style highlighted JSON; `Tab` again returns
-to the panel it was opened from (prompt or table). If the output is a single
-string, it is shown as plain text instead: unquoted and unescaped, one line
-per `\n`. Opening it from the prompt waits for the run like `toggle_active`
-and is refused if the latest run has no output. While it is open it takes the
-table's place for `toggle_active`: `M-o` switches to the prompt and back to the
-raw view (`prompt_other`), until `Tab` closes it.
+current filter as indented, jq-style highlighted JSON; `Tab` again brings
+the table back. If the output is a single string, it is shown as plain text
+instead: unquoted and unescaped, one line per `\n`. `Tab` only swaps what the
+main area shows (`prompt_other`): from the table the focus moves to the raw
+view and back, while the prompt keeps the focus. `toggle_active` switches
+between the prompt and whichever of the two is shown. Opening the raw view from
+the prompt waits for the run like `toggle_active` and is refused if the latest
+run has no output.
 
 **Lines on demand.** Outputs can be large, so the lines are never all built.
 `RawDoc::new` runs in the jq worker and records, for every array and object in

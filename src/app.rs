@@ -141,10 +141,8 @@ pub struct Tjex {
     screen_size: Point,
     table: TablePanel,
     raw_view: RawViewPanel,
-    /// The panel to return to when the raw view is closed.
-    raw_view_return: Active,
-    /// The panel `toggle_active` switches to from the prompt: the table, or the raw view
-    /// if the prompt was entered from it.
+    /// What the main area shows, and so what `toggle_active` switches to from the prompt:
+    /// the table or the raw view.
     prompt_other: Active,
     /// The filter whose output is shown in the raw view.
     raw_view_command: String,
@@ -176,7 +174,6 @@ impl Tjex {
             ),
             table: TablePanel::new(config.max_cell_width),
             raw_view: RawViewPanel::default(),
-            raw_view_return: Active::Table,
             prompt_other: Active::Table,
             raw_view_command: command.to_string(),
             raw_view_history: HashMap::new(),
@@ -370,14 +367,12 @@ impl Tjex {
                 }
             },
             GlobalAction::ToggleRawView => {
-                if self.active == Active::RawView {
-                    self.prompt_other = Active::Table;
-                    self.set_active(self.raw_view_return);
-                    return Ok(None);
-                }
+                // Swap table and raw view in the main area; the prompt keeps the focus.
                 if self.shows_raw_view() {
-                    // Prompt entered from the raw view: close it, staying at the prompt.
                     self.prompt_other = Active::Table;
+                    if self.active == Active::RawView {
+                        self.set_active(Active::Table);
+                    }
                     return Ok(None);
                 }
                 if self.active == Active::Prompt {
@@ -387,8 +382,10 @@ impl Tjex {
                     }
                 }
                 if self.raw_view.doc.is_some() {
-                    self.raw_view_return = self.active;
-                    self.set_active(Active::RawView);
+                    self.prompt_other = Active::RawView;
+                    if self.active == Active::Table {
+                        self.set_active(Active::RawView);
+                    }
                 }
             }
             GlobalAction::Undo => self.prompt.undo(),

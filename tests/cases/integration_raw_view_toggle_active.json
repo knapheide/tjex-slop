@@ -1,5 +1,5 @@
 {
-  "description": "While the raw view is open, M-o switches between it and the prompt instead of returning to the table;\nthe raw view stays visible behind the prompt and follows filter edits.\nTyped text shows which panel is active (the raw view ignores it).\nTab closes the raw view, also from the prompt (which stays active); afterwards M-o toggles with the table again.",
+  "description": "While the raw view is open, M-o switches between it and the prompt instead of returning to the table;\nthe raw view stays visible behind the prompt and follows filter edits.\nTyped text shows which panel is active (the raw view and table ignore it).\nTab in the prompt swaps table and raw view in both directions, keeping the prompt active;\nafterwards M-o toggles with whichever is shown.",
   "screen_shape": [
     10,
     40
@@ -149,7 +149,55 @@
     },
     {
       "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "type",
+      "text": "|."
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "1                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.                              ",
+        "                                   1-1/1"
+      ]
+    },
+    {
+      "op": "input",
       "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": "z"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "1                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.                              ",
+        "                                   1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
     },
     {
       "op": "type",
@@ -167,7 +215,31 @@
         "                                        ",
         "                                        ",
         "                                        ",
-        "> .a.x|.                                ",
+        "> .a.x|.|.                              ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": "|."
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "  1                                     ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.|.                            ",
         "                                        "
       ]
     }
