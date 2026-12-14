@@ -13,6 +13,8 @@ pub mod kill_ring;
 pub mod log;
 pub mod point;
 pub mod screen;
+pub mod table_actions;
 pub mod table_panel;
+#[cfg(feature = "cli")]
 pub mod tempfiles;
 pub mod text_panel;

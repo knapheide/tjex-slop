@@ -35,6 +35,7 @@ shape the whole design:
 | `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
+| `table_actions.rs` | `rewrite_prompt`: turning a table action at a cell into a new prompt (shared with the web frontend). |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
@@ -44,6 +45,11 @@ shape the whole design:
 | `bindings.rs` | Generic `KeyBindings<A>`: key name → named function → action enum. |
 | `config.rs` | `config.toml` loading, generating the commented example config, clipboard copy, README hotkey tables. |
 | `tempfiles.rs`, `log.rs`, `error.rs`, `point.rs` | Small utilities. |
+| `web/` | A separate crate: the core and jaq compiled to WebAssembly, and a self-contained HTML page (§14). |
+
+The terminal application (`main.rs`, `keys::key_name`, `tempfiles.rs`, and
+the `clap`, `crossterm` and `tempfile` dependencies) is behind the default
+`cli` feature, so the rest of the library also builds for WebAssembly.
 
 ## 3. Startup (`main.rs`)
 
@@ -265,12 +271,13 @@ are merged, and a color on the right replaces one on the left.
 `TerminalUi::write_attr` in `main.rs` emits the background with crossterm's
 `SetBackgroundColor`.
 
-## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
+## 7. Turning table actions into jq (`table_actions.rs`, `app.rs`, `jq.rs`)
 
 Table actions that don't change data (cursor movement, width changes,
 integer display format, transposing, highlighting) are
 handled locally by `TablePanel::do_action`. All others are handled in
-`Tjex::do_table` by rewriting the prompt:
+`Tjex::do_table` by rewriting the prompt, using
+`table_actions::rewrite_prompt` (which the web frontend uses too):
 
 | Action | Prompt change |
 | --- | --- |
@@ -438,3 +445,15 @@ CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and
   eliminated, by cancellation).
 * `sort_by_col` only works on arrays; `expand`/`delete` need a concrete key
   and refuse the `Undefined` row/column.
+
+## 14. The web frontend (`web/`)
+
+`web/` builds one self-contained HTML file in which the tjex core and jaq
+run as WebAssembly in a Web Worker. Instead of a `Ui`, it uses the library
+pieces below the application: jaq replaces the jq process (with the same
+prelude), `json_to_table` builds the table, `JsonCellFormatter::draw`
+renders each cell into a one-line `Screen` that is sent to the page as styled
+text, and `rewrite_prompt` turns table actions into filters. The page itself
+(prompt, undo history, cursor memory per filter, the virtualized grid) is
+JavaScript. Cancellation works by terminating and restarting the worker. See
+[web/README.md](../web/README.md).

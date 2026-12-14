@@ -44,6 +44,10 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### In the browser
+
+`web/` builds a single self-contained HTML file that runs tjex (with jaq instead of jq) entirely in the browser, via WebAssembly. See [web/README.md](web/README.md).
+
 ## Hotkeys
 
 ### Global

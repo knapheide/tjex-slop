@@ -1,0 +1,161 @@
+//! Table actions that are implemented by rewriting the jq prompt.
+//!
+//! This is shared by the terminal application ([`crate::app::Tjex`]) and
+//! other frontends (such as the WebAssembly one in `web/`), so that every
+//! frontend turns e.g. "delete this column" into the same jq filter.
+
+use crate::error::{Result, TjexError};
+use crate::jq::{
+    append_filter, append_selector, key_to_selector, keys_to_selector, standalone_selector,
+};
+use crate::json::dumps_str;
+use crate::json_table::TableKey;
+use crate::table_panel::TableAction;
+
+/// Which part of the current cursor position to remember for the new
+/// prompt, so that e.g. pressing `ESC` after `select_col` returns to the
+/// same place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeepCursor {
+    /// Remember nothing: the new prompt starts at the top left.
+    Nothing,
+    /// The whole cursor position.
+    All,
+    /// Only the row (the column is reset).
+    Row,
+    /// Only the column (the row is reset).
+    Col,
+}
+
+/// New prompt text for a table action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PromptRewrite {
+    pub prompt: String,
+    pub keep_cursor: KeepCursor,
+}
+
+/// The actions handled by [`rewrite_prompt`]. All other table actions only
+/// change the view and are handled by the frontend.
+pub fn rewrites_prompt(action: TableAction) -> bool {
+    use TableAction::*;
+    matches!(
+        action,
+        EnterCell
+            | EnterRow
+            | ExpandRow
+            | ExpandCol
+            | DeleteRow
+            | DeleteCol
+            | SelectCol
+            | SortByCol
+    )
+}
+
+/// JSON representation of a key, as used in `expand(...)`.
+fn key_json(key: &TableKey) -> Option<String> {
+    match key {
+        TableKey::Undefined => None,
+        TableKey::Int(i) => Some(i.to_string()),
+        TableKey::Str(s) => Some(dumps_str(s)),
+    }
+}
+
+/// Apply a table `action` at the cell (`row`, `col`), given in data
+/// coordinates (i.e. keys of the JSON value), to `prompt`.
+///
+/// Panics if `action` is not one for which [`rewrites_prompt`] is true.
+pub fn rewrite_prompt(
+    action: TableAction,
+    prompt: &str,
+    row: &TableKey,
+    col: &TableKey,
+) -> Result<PromptRewrite> {
+    use TableAction::*;
+    let not_iterable = || TjexError::new("Not an array or object");
+    let append = |filter: &str, keep_cursor| PromptRewrite {
+        prompt: append_filter(prompt, filter),
+        keep_cursor,
+    };
+    let rewrite = match action {
+        EnterCell => PromptRewrite {
+            prompt: append_selector(prompt, &keys_to_selector(&[row, col])),
+            keep_cursor: KeepCursor::Nothing,
+        },
+        EnterRow => PromptRewrite {
+            prompt: append_selector(prompt, &keys_to_selector(&[row])),
+            keep_cursor: KeepCursor::Nothing,
+        },
+        ExpandRow => {
+            let key = key_json(row).ok_or_else(not_iterable)?;
+            append(&format!("expand({key})"), KeepCursor::All)
+        }
+        ExpandCol => {
+            let key = key_json(col).ok_or_else(not_iterable)?;
+            append(&format!("map_values(expand({key}))"), KeepCursor::All)
+        }
+        DeleteRow => {
+            if *row == TableKey::Undefined {
+                return Err(not_iterable());
+            }
+            let selector = standalone_selector(&key_to_selector(row));
+            append(&format!("del({selector})"), KeepCursor::All)
+        }
+        DeleteCol => {
+            if *col == TableKey::Undefined {
+                return Err(not_iterable());
+            }
+            let selector = standalone_selector(&key_to_selector(col));
+            append(&format!("map_values(del({selector}))"), KeepCursor::All)
+        }
+        SelectCol => {
+            if *col == TableKey::Undefined {
+                return Err(not_iterable());
+            }
+            let selector = standalone_selector(&key_to_selector(col));
+            append(&format!("map_values({selector})"), KeepCursor::Row)
+        }
+        SortByCol => {
+            if !matches!(row, TableKey::Int(_)) {
+                return Err(TjexError::new("Not an array"));
+            }
+            if *col == TableKey::Undefined {
+                append("sort", KeepCursor::Nothing)
+            } else {
+                let selector = standalone_selector(&key_to_selector(col));
+                append(&format!("sort_by({selector})"), KeepCursor::Col)
+            }
+        }
+        _ => panic!("{action:?} does not rewrite the prompt"),
+    };
+    Ok(rewrite)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rw(action: TableAction, prompt: &str, row: TableKey, col: TableKey) -> String {
+        rewrite_prompt(action, prompt, &row, &col).unwrap().prompt
+    }
+
+    #[test]
+    fn rewrites() {
+        use TableAction::*;
+        use TableKey::*;
+        let s = |x: &str| Str(x.to_string());
+        assert_eq!(rw(EnterCell, ".a", Int(3), s("b")), ".a[3].b");
+        assert_eq!(rw(EnterRow, "", Int(3), s("b")), ".[3]");
+        assert_eq!(
+            rw(ExpandCol, ".a", Int(0), s("b")),
+            ".a | map_values(expand(\"b\"))"
+        );
+        assert_eq!(
+            rw(DeleteCol, "", Int(0), s("b c")),
+            "map_values(del(.[\"b c\"]))"
+        );
+        assert_eq!(rw(SelectCol, ".x", Int(0), s("b")), ".x | map_values(.b)");
+        assert_eq!(rw(SortByCol, "", Int(0), Undefined), "sort");
+        assert!(rewrite_prompt(SortByCol, "", &s("a"), &s("b")).is_err());
+        assert!(rewrite_prompt(DeleteRow, "", &Undefined, &s("b")).is_err());
+    }
+}
