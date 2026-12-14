@@ -20,7 +20,7 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json
-(or as plain text, if it is a single string).
+(or as plain text, if it is a single string). While it is open, `M-o` switches between it and the prompt.
 When you are done, exit with `C-g`.
 
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
@@ -52,7 +52,7 @@ cargo install --path .
 | Key | Function | Description |
 | --- | --- | --- |
 | `C-g` <br> `C-d` | quit |  |
-| `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table |
+| `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table (or raw view, if open) |
 | `C-_` <br> `ESC` | undo |  |
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |

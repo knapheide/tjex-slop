@@ -322,7 +322,9 @@ current filter as indented, jq-style highlighted JSON; `Tab` again returns
 to the panel it was opened from (prompt or table). If the output is a single
 string, it is shown as plain text instead: unquoted and unescaped, one line
 per `\n`. Opening it from the prompt waits for the run like `toggle_active`
-and is refused if the latest run has no output.
+and is refused if the latest run has no output. While it is open it takes the
+table's place for `toggle_active`: `M-o` switches to the prompt and back to the
+raw view (`prompt_other`), until `Tab` closes it.
 
 **Lines on demand.** Outputs can be large, so the lines are never all built.
 `RawDoc::new` runs in the jq worker and records, for every array and object in

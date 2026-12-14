@@ -57,7 +57,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
     b.add(
         &["M-o", "C-o"],
         "toggle_active",
-        Some("Toggle active panel between prompt and table"),
+        Some("Toggle active panel between prompt and table (or raw view, if open)"),
         ToggleActive,
     );
     b.add(&["C-_", "ESC"], "undo", None, Undo);
@@ -143,6 +143,9 @@ pub struct Tjex {
     raw_view: RawViewPanel,
     /// The panel to return to when the raw view is closed.
     raw_view_return: Active,
+    /// The panel `toggle_active` switches to from the prompt: the table, or the raw view
+    /// if the prompt was entered from it.
+    prompt_other: Active,
     /// The filter whose output is shown in the raw view.
     raw_view_command: String,
     /// Scroll position of the raw view per filter.
@@ -174,6 +177,7 @@ impl Tjex {
             table: TablePanel::new(config.max_cell_width),
             raw_view: RawViewPanel::default(),
             raw_view_return: Active::Table,
+            prompt_other: Active::Table,
             raw_view_command: command.to_string(),
             raw_view_history: HashMap::new(),
             config,
@@ -348,23 +352,32 @@ impl Tjex {
     fn do_global(&mut self, action: GlobalAction) -> Result<Option<Event>> {
         match action {
             GlobalAction::Quit => return Ok(Some(Event::Quit)),
-            GlobalAction::ToggleActive => {
-                if self.active == Active::RawView {
-                    self.set_active(self.raw_view_return);
+            GlobalAction::ToggleActive => match self.active {
+                Active::Table | Active::RawView => {
+                    self.prompt_other = self.active;
+                    self.set_active(Active::Prompt);
                 }
-                if self.active == Active::Prompt {
+                Active::Prompt => {
                     self.update_jq_status(true);
+                    let status = &self.jq.latest_status;
+                    if self.prompt_other == Active::RawView {
+                        if status.has_doc && self.raw_view.doc.is_some() {
+                            self.set_active(Active::RawView);
+                        }
+                    } else if status.has_table {
+                        self.set_active(Active::Table);
+                    }
                 }
-                if self.active != Active::Prompt || self.jq.latest_status.has_table {
-                    self.set_active(match self.active {
-                        Active::Table => Active::Prompt,
-                        Active::Prompt | Active::RawView => Active::Table,
-                    });
-                }
-            }
+            },
             GlobalAction::ToggleRawView => {
                 if self.active == Active::RawView {
+                    self.prompt_other = Active::Table;
                     self.set_active(self.raw_view_return);
+                    return Ok(None);
+                }
+                if self.shows_raw_view() {
+                    // Prompt entered from the raw view: close it, staying at the prompt.
+                    self.prompt_other = Active::Table;
                     return Ok(None);
                 }
                 if self.active == Active::Prompt {
@@ -566,10 +579,18 @@ impl Tjex {
         Ok(false)
     }
 
+    /// Whether the raw view is shown in place of the table: when it is active, or when the
+    /// prompt was entered from it.
+    fn shows_raw_view(&self) -> bool {
+        self.active == Active::RawView
+            || (self.active == Active::Prompt && self.prompt_other == Active::RawView)
+    }
+
     fn draw(&mut self) {
+        let raw_view = self.shows_raw_view();
         let screen = &mut self.screen;
         screen.erase();
-        if self.active == Active::RawView {
+        if raw_view {
             self.raw_view.draw(screen);
         } else {
             self.table.draw(screen);
@@ -578,7 +599,7 @@ impl Tjex {
         self.prompt.draw(screen);
         self.status.draw(screen);
         self.status_detail.draw(screen);
-        if self.active == Active::RawView {
+        if raw_view {
             // Position indicator at the end of the status line.
             let (first, last, len) = self.raw_view.position();
             let text = format!(" {first}-{last}/{len}");
