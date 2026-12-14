@@ -5,6 +5,9 @@ anything: the tjex core and [jaq](https://github.com/01mf02/jaq) are compiled
 to WebAssembly and embedded in the page. Open it from disk, explore a JSON
 file, and nothing leaves the browser.
 
+The latest version from `main` is at <https://knapheide.github.io/tjex-slop/>
+(published by `.github/workflows/pages.yml`).
+
 ## Building
 
 Requirements: Rust with the `wasm32-unknown-unknown` target, and Node.js.
