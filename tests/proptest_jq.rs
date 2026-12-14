@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use serde_json::Value;
 
 use common::*;
-use tjex::jq::{append_selector, key_to_selector, keys_to_selector, standalone_selector};
+use tjex::jq::{PRELUDE, append_selector, key_to_selector, keys_to_selector, standalone_selector};
 use tjex::json_table::TableKey;
 
 /// A value together with a path of keys leading into it.
@@ -165,5 +165,57 @@ proptest! {
             (expected.success, &expected.stdout),
             "{:?} vs {:?}\n{}{}", appended, reference, out.stderr, expected.stderr
         );
+    }
+
+    /// On arrays of arrays, `transp` agrees with jq's builtin `transpose`,
+    /// including the null padding of ragged rows.
+    #[test]
+    fn transp_matches_transpose(
+        rows in prop::collection::vec(prop::collection::vec(arb_json(), 0..4), 0..4),
+    ) {
+        if !jq_available() {
+            return Ok(());
+        }
+        let input = Value::from(rows).to_string();
+        let out = run_jq(&format!("{PRELUDE}transp"), &input);
+        let expected = run_jq("transpose", &input);
+        prop_assert!(out.success, "{}", out.stderr);
+        prop_assert_eq!(out.stdout, expected.stdout, "input {}", input);
+    }
+
+    /// Transposing rectangular data twice gives it back, whether the input
+    /// and its rows are arrays or objects.
+    #[test]
+    fn transp_twice_is_identity(
+        n_rows in 1..4usize,
+        n_cols in 1..4usize,
+        outer_object in any::<bool>(),
+        inner_object in any::<bool>(),
+        cells in prop::collection::vec(arb_json(), 16),
+    ) {
+        if !jq_available() {
+            return Ok(());
+        }
+        let container = |object: bool, items: Vec<Value>, prefix: &str| -> Value {
+            if object {
+                Value::Object(
+                    items.into_iter().enumerate().map(|(i, v)| (format!("{prefix}{i}"), v)).collect(),
+                )
+            } else {
+                Value::Array(items)
+            }
+        };
+        let rows = (0..n_rows)
+            .map(|r| {
+                let row = (0..n_cols).map(|c| cells[r * 4 + c].clone()).collect();
+                container(inner_object, row, "c")
+            })
+            .collect();
+        let input = container(outer_object, rows, "r").to_string();
+        let out = run_jq(&format!("{PRELUDE}transp | transp"), &input);
+        // Compare with jq's own rendering, which may print numbers differently.
+        let expected = run_jq(".", &input);
+        prop_assert!(out.success, "{}", out.stderr);
+        prop_assert_eq!(out.stdout, expected.stdout, "input {}", input);
     }
 }
