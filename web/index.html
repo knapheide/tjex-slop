@@ -287,7 +287,14 @@ function setStatus(msg) {
 /** Run the prompt's filter, coalescing: only the newest filter is run next. */
 function schedule(force) {
   const filter = S.prompt.text;
-  if (!force && filter === S.current && !S.running) return;
+  if (!force && filter === S.current && !S.running) {
+    // Back to the filter whose table is shown (e.g. after deleting what was
+    // typed): no need to run it again, but drop the other filter's error.
+    S.queued = null;
+    S.lastRunOk = true;
+    setStatus("");
+    return;
+  }
   S.queued = { filter };
   if (S.running) {
     // A filter that is still running after a while is probably slow or endless: kill it.
