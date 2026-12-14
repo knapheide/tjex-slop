@@ -279,7 +279,7 @@ const S = {
   // The raw view of the latest output (like RawViewPanel): its filter, number
   // of lines, scroll offset (lines, characters) and the lines fetched so far.
   raw: { filter: null, len: 0, y: 0, x: 0, lines: new Map(), requested: new Set(), gen: 0 },
-  rawActive: false, rawReturn: "table", rawAfterRun: false, lastRunDoc: false,
+  rawActive: false, rawAfterRun: false, lastRunDoc: false,
   rawOffsets: new Map(),       // filter -> {y, x} (like raw_view_history)
 };
 const view = () => ({ int_format: S.intFormat, transposed: S.transposed, max_cell_width: S.fullWidth ? null : S.width });
@@ -356,8 +356,8 @@ async function pump() {
   if (res.error) { setStatus(res.error); return; }
   setStatus(res.ok.message);
   newDoc(filter, res.ok.doc);
-  if (toRaw) showRaw();
-  if (!res.ok.table) return;
+  if (toRaw) showRaw(false);
+  if (!res.ok.table) { if (toTable) toMain(); return; }
   // A new table: remember where we were, restore where we were for the new filter.
   if (S.current !== null) S.memory.set(S.current, { ...toData(S.cursor), transposed: S.transposed });
   S.current = filter;
@@ -366,7 +366,7 @@ async function pump() {
   S.cursor = mem ? (v.transposed ? { r: mem.c, c: mem.r } : { r: mem.r, c: mem.c }) : { r: 0, c: 0 };
   setTable(res.ok.table);
   scrollToCursor();
-  if (toTable && !S.rawActive) focusTable();
+  if (toTable) toMain();
 }
 
 function setTable(t) {
@@ -637,32 +637,46 @@ function doRaw(name) {
 }
 
 /** Show the raw view in place of the table, coming from the focused panel. */
-function showRaw() {
+// Like tjex, the main area shows the table or the raw view (S.rawActive, tjex's
+// prompt_other); the focus is in the prompt or in the main area.
+
+/** Show the raw view in place of the table; `focus` moves the focus into it. */
+function showRaw(focus) {
   if (S.raw.filter === null) return;
-  if (!S.rawActive) S.rawReturn = S.panel === "table" ? "table" : "prompt";
   S.rawActive = true;
   $("raw").hidden = false;
-  $("raw").focus();
+  if (focus) $("raw").focus();
   drawRaw();
 }
 
-function hideRaw(focus = true) {
+/** Show the table again; if the raw view had the focus, the table gets it. */
+function hideRaw() {
   if (!S.rawActive) return;
+  const focused = document.activeElement === $("raw");
   S.rawActive = false;
   $("raw").hidden = true;
   $("pos").textContent = "";
-  if (focus) { if (S.rawReturn === "table" && S.table) focusTable(); else focusPrompt(); }
   if (S.table) { sizeStage(); draw(); }
+  if (focused) { if (S.table) focusTable(); else focusPrompt(); }
 }
 
-/** Like tjex's toggle_raw_view: from the prompt, it waits for the filter and needs an output. */
+/**
+ * Like tjex's toggle_raw_view: swap table and raw view. The prompt keeps the
+ * focus; from the prompt, opening waits for the filter and needs an output.
+ */
 function toggleRaw() {
   if (S.rawActive) return hideRaw();
   if (promptFocused()) {
     if (S.running || S.queued) { S.rawAfterRun = true; return; }
     if (!S.lastRunDoc) return;
   }
-  showRaw();
+  showRaw(!promptFocused());
+}
+
+/** From the prompt to the main area, if the latest filter has something to show there. */
+function toMain() {
+  if (S.rawActive) { if (S.lastRunDoc && S.raw.filter !== null) $("raw").focus(); }
+  else if (S.lastRunOk) focusTable();
 }
 
 // ---------------------------------------------------------------- the prompt editor
@@ -823,22 +837,19 @@ const TERMINAL_ONLY = new Set(["quit", "add_to_history"]);
 
 /** Global functions other than undo/redo (which the editor does itself). */
 function doGlobal(name) {
-  if (name === "ToggleActive") {
-    // Like tjex: from the raw view, first back to where it was opened from.
-    if (S.rawActive) hideRaw();
-    toggleActive();
-  } else if (name === "ToggleRawView") toggleRaw();
+  if (name === "ToggleActive") toggleActive();
+  else if (name === "ToggleRawView") toggleRaw();
   else if (name === "Reload") schedule(true);
 }
 
 function focusPrompt() { $("pin").focus(); }
 function focusTable() { if (S.table) $("grid").focus(); }
 
-/** Like tjex: switching to the table waits for the filter, and needs a table. */
+/** Like tjex: between the prompt and the main area (table or raw view). Leaving the prompt waits for the filter. */
 function toggleActive() {
   if (!promptFocused()) return focusPrompt();
   if (S.running || S.queued) S.toTableAfterRun = true;
-  else if (S.lastRunOk) focusTable();
+  else toMain();
 }
 
 // Keys in the prompt: everything goes to tjex's editor, except what the
@@ -881,7 +892,7 @@ async function setInput(files, name) {
   S.queued = null;
   const res = await S.engine.load(texts, $("slurp").checked, !!S.running);
   S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear();
-  hideRaw(false);
+  hideRaw();
   Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0 });
   S.raw.gen++;
   S.rawOffsets.clear();
@@ -951,13 +962,13 @@ function runFunction(panel, name) {
   const target = panel === "global" ? S.panel : panel;
   if (target === "raw_view") {
     if (S.rawActive) $("raw").focus();
-    else if (S.raw.filter !== null && (S.panel !== "prompt" || S.lastRunDoc)) showRaw();
+    else if (S.raw.filter !== null && (S.panel !== "prompt" || S.lastRunDoc)) showRaw(true);
     else return;
-  } else {
-    if (target === "table" && !S.table) return;
-    hideRaw(false);
-    if (target === "table") focusTable(); else focusPrompt();
-  }
+  } else if (target === "table") {
+    if (!S.table) return;
+    hideRaw();
+    focusTable();
+  } else focusPrompt();
   handle(S.editor.call({ op: "call", panel, name }));
 }
 
