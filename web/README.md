@@ -35,8 +35,8 @@ bindings, kill ring (`C-k`, `M-d`, `C-y`, `M-y`) and undo history (`C-_`,
 `M-_`, `ESC`). `⏎` in the prompt re-runs the filter and `M-o` switches between
 prompt and table, as in the terminal. The mouse works too: click a cell to select it, double-click to
 enter it, and the inspector on the right offers the actions as buttons and
-shows the selected value as JSON. The history on the left (and the crumbs above
-the prompt) are tjex's undo stack.
+shows the selected value as JSON. The history on the left is tjex's undo stack:
+click an entry to go back (or forward) to it.
 
 Differences to the terminal version:
 
