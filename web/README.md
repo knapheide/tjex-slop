@@ -9,6 +9,9 @@ The latest version from `main` is at <https://knapheide.github.io/tjex-slop/>.
 Each pull request gets a preview at
 `https://knapheide.github.io/tjex-slop/pr-preview/pr-<number>/`, linked in a
 comment on the PR (both published by `.github/workflows/pages.yml`).
+Each publish adds a commit to the `gh-pages` branch; the **Prune gh-pages**
+workflow (Actions tab → Run workflow) squashes it to a single commit and
+removes previews of closed pull requests.
 
 ## Building
 
