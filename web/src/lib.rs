@@ -95,12 +95,12 @@ pub enum Request {
         row: usize,
         col: usize,
     },
-    /// The whole current output as pretty-printed JSON.
+    /// The latest output as compact JSON, as `copy_content` (`M-w`) copies
+    /// it in the terminal's table.
     Output,
     /// Lines `start..start + count` of the raw view of the latest output.
     RawLines { start: usize, count: usize },
-    /// The raw view's content as text, for copying and saving (`plain`:
-    /// whether it is a string's value rather than JSON).
+    /// The raw view's content as text, for copying.
     RawText,
     /// A key press, by its curses-style name, in the prompt, the table or
     /// the raw view
@@ -262,8 +262,8 @@ impl Session {
             Request::Hotkeys => Ok(editor::hotkeys()),
             Request::Call { panel, name } => Ok(self.editor.call(&panel, &name)),
             Request::Output => {
-                let value = self.data.as_ref().ok_or("no output")?.value();
-                Ok(json!({ "json": pretty(value) }))
+                let value = self.doc.as_ref().ok_or("no output")?.value();
+                Ok(json!({ "text": tjex::json::dumps(value) }))
             }
             Request::RawLines { start, count } => {
                 let doc = self.doc.as_ref().ok_or("no output")?;
@@ -278,8 +278,7 @@ impl Session {
             }
             Request::RawText => {
                 let doc = self.doc.as_ref().ok_or("no output")?;
-                let plain = doc.value().is_string();
-                Ok(json!({ "text": doc.text(), "plain": plain }))
+                Ok(json!({ "text": doc.text() }))
             }
         }
     }
@@ -598,6 +597,9 @@ mod tests {
         ok(json!({"op":"run","filter":"","view":v}));
         let rows = ok(json!({"op":"rows","view":v,"start":0,"count":2}));
         assert_eq!(text(&rows["rows"][1]["cells"][0]).trim(), "0xff");
+        // The output keeps big integers exactly.
+        let out = ok(json!({"op":"output"}));
+        assert_eq!(out["text"], "[123456789012345678901234567890, 255]");
     }
 
     #[test]
@@ -616,10 +618,7 @@ mod tests {
         assert_eq!(cell["type"], "number");
         // A string is shown as plain text.
         ok(json!({"op":"run","filter":".a[1] + \"\\nyz\"","view":view()}));
-        let raw = ok(json!({"op":"raw_text"}));
-        assert_eq!(
-            (&raw["text"], &raw["plain"]),
-            (&json!("x\nyz"), &json!(true))
-        );
+        assert_eq!(ok(json!({"op":"raw_text"}))["text"], "x\nyz");
+        assert_eq!(ok(json!({"op":"output"}))["text"], r#""x\nyz""#);
     }
 }

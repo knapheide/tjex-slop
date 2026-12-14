@@ -124,7 +124,7 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
     <div class="row">
       <button class="btn" id="save" disabled>Save output…</button>
     </div>
-    <p class="note">Saves the output as the raw view shows it: pretty-printed JSON, or the text of a single string.</p>
+    <p class="note">Saves the output as compact JSON, as <kbd>M-w</kbd> copies it.</p>
     <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
 
     <h2>Hotkeys</h2>
@@ -562,14 +562,13 @@ function showOutputInfo() {
     : `${R.filter.trim() || "."} · ${R.len} line${R.len === 1 ? "" : "s"}`;
 }
 
-/** Download the latest output, named after the input. */
+/** Download the latest output as M-w copies it (compact JSON), named after the input. */
 async function saveOutput() {
-  const res = await S.engine.post({ op: "raw_text" });
+  const res = await S.engine.post({ op: "output" });
   if (!res.ok) { setStatus(res.error || "Nothing to save."); return; }
   const base = ($("inputname").textContent || "output").replace(/\.(json|jsonl|ndjson|txt)$/i, "").replace(/[^\w.-]+/g, "_") || "output";
-  const name = `${base}-output.${res.ok.plain ? "txt" : "json"}`;
-  const text = res.ok.plain || res.ok.text.endsWith("\n") ? res.ok.text : res.ok.text + "\n";
-  const url = URL.createObjectURL(new Blob([text], { type: res.ok.plain ? "text/plain" : "application/json" }));
+  const name = `${base}-output.json`;
+  const url = URL.createObjectURL(new Blob([res.ok.text + "\n"], { type: "application/json" }));
   const a = Object.assign(document.createElement("a"), { href: url, download: name });
   document.body.appendChild(a);
   a.click();
@@ -796,7 +795,7 @@ async function copyCell() {
 }
 async function copyOutput() {
   const res = await S.engine.post({ op: "output" });
-  if (res.ok) copy(JSON.stringify(JSON.parse(res.ok.json)));
+  if (res.ok) copy(res.ok.text);
 }
 
 function pageRows() { return Math.max(1, Math.floor($("grid").clientHeight / RH) - 1); }
