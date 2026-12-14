@@ -13,7 +13,7 @@
 }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
-body { background: var(--bg); color: var(--fg); font: 14px/20px var(--mono); display: flex; overflow: hidden; }
+body { background: var(--bg); color: var(--fg); font: 14px/20px var(--mono); font-variant-ligatures: none; display: flex; overflow: hidden; }
 button, input { font: inherit; color: inherit; }
 
 /* The terminal: table, status details, prompt, status line. */
@@ -61,13 +61,15 @@ h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
 #inputname { font-weight: 600; word-break: break-all; }
 label.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 table.keys { border-collapse: collapse; width: 100%; }
-table.keys td { padding: 3px 0; vertical-align: top; }
-table.keys td:first-child { width: 1%; white-space: nowrap; padding-right: 12px; }
-kbd { font: 12px var(--mono); padding: 0 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg); white-space: pre; display: inline-block; margin: 0 2px 2px 0; }
+table.keys td { padding: 3px 0; vertical-align: top; overflow-wrap: anywhere; }
+table.keys th { text-align: left; padding: 0; }
+table.keys td:first-child { width: 1%; padding-right: 12px; }
+.keylist { display: flex; flex-wrap: wrap; width: max-content; max-width: 120px; }
+kbd { font: 12px var(--mono); font-variant-ligatures: none; padding: 0 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg); white-space: pre; display: inline-block; margin: 0 2px 2px 0; }
 .desc { color: var(--dim); }
 tr.run { cursor: pointer; }
 tr.run:hover td { background: #1d2126; }
-button.fn { border: 0; padding: 0; background: none; cursor: pointer; text-align: left; }
+button.fn { border: 0; padding: 0; background: none; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
 tr.run:hover button.fn { color: var(--accent); text-decoration: underline; }
 
 #drop { position: fixed; inset: 0; background: rgba(16,18,20,.88); border: 3px dashed var(--accent); display: none; align-items: center; justify-content: center; font-size: 18px; z-index: 10; }
@@ -731,16 +733,21 @@ const fmtKey = (k) => { const m = /^(M-)?([\s\S]*)$/.exec(k); return (m[1] || ""
 
 function renderHotkeys() {
   const titles = { global: "Global", prompt: "In Prompt", table: "In Table" };
-  const box = $("hotkeys");
+  const table = document.createElement("table");
+  table.className = "keys";
   for (const { panel, functions } of S.editor.call({ op: "hotkeys" })) {
+    const th = document.createElement("th");
+    th.colSpan = 2;
     const h = document.createElement("h3");
     h.textContent = titles[panel];
-    const table = document.createElement("table");
-    table.className = "keys";
+    th.appendChild(h);
+    table.insertRow().appendChild(th);
     for (const f of functions) {
       if (TERMINAL_ONLY.has(f.name)) continue;
       const tr = table.insertRow();
-      const keys = tr.insertCell();
+      const keys = document.createElement("div");
+      keys.className = "keylist";
+      tr.insertCell().appendChild(keys);
       for (const k of f.keys) { const kbd = document.createElement("kbd"); kbd.textContent = fmtKey(k); keys.appendChild(kbd); }
       const what = tr.insertCell();
       {
@@ -756,8 +763,8 @@ function renderHotkeys() {
       }
       if (f.description) { const d = document.createElement("div"); d.className = "desc"; d.textContent = f.description; what.appendChild(d); }
     }
-    box.append(h, table);
   }
+  $("hotkeys").appendChild(table);
 }
 
 /** Run a function from the hotkey list, as if its key had been pressed in its panel. */
