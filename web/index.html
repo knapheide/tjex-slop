@@ -63,6 +63,10 @@ table.keys td:first-child { width: 42%; padding-right: 8px; }
 kbd { font: 12px var(--mono); padding: 0 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg); white-space: pre; display: inline-block; margin: 0 2px 2px 0; }
 .desc { color: var(--dim); }
 tr.na { opacity: .45; }
+tr.run { cursor: pointer; }
+tr.run:hover td { background: #1d2126; }
+button.fn { border: 0; padding: 0; background: none; cursor: pointer; text-align: left; }
+tr.run:hover button.fn { color: var(--accent); text-decoration: underline; }
 
 #drop { position: fixed; inset: 0; background: rgba(16,18,20,.88); border: 3px dashed var(--accent); display: none; align-items: center; justify-content: center; font-size: 18px; z-index: 10; }
 dialog { background: var(--side); color: var(--fg); border: 1px solid var(--line2); border-radius: 6px; padding: 16px; width: min(720px, 92vw); }
@@ -101,6 +105,7 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
     <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
 
     <h2>Hotkeys</h2>
+    <p class="note" style="margin:0 0 4px">Click a function to run it. Global ones act on the panel that had the focus last.</p>
     <div id="hotkeys"></div>
     <p class="note">The browser keeps <kbd>Tab</kbd>, <kbd>C-v</kbd>, <kbd>C-c</kbd>, <kbd>C-x</kbd> and Cmd shortcuts; some browsers never pass <kbd>C-n</kbd>, <kbd>C-t</kbd>, <kbd>C-w</kbd> to a page. Filters run with jaq.</p>
   </div>
@@ -247,6 +252,7 @@ const S = {
   cursor: { r: 0, c: 0 },      // on screen
   memory: new Map(),           // filter -> {r, c, transposed} in data coordinates (like table_cursor_history)
   running: null, queued: null, lastRunOk: false,
+  panel: "prompt",             // the panel that had the focus last
 };
 const view = () => ({ int_format: S.intFormat, transposed: S.transposed, max_cell_width: S.fullWidth ? null : S.width });
 const toData = (p, t = S.transposed) => (t ? { r: p.c, c: p.r } : { r: p.r, c: p.c });
@@ -734,11 +740,30 @@ function renderHotkeys() {
       const keys = tr.insertCell();
       for (const k of f.keys) { const kbd = document.createElement("kbd"); kbd.textContent = fmtKey(k); keys.appendChild(kbd); }
       const what = tr.insertCell();
-      what.textContent = f.name + (TERMINAL_ONLY.has(f.name) ? " (terminal only)" : "");
+      if (TERMINAL_ONLY.has(f.name)) what.textContent = f.name + " (terminal only)";
+      else {
+        const b = document.createElement("button");
+        b.className = "fn";
+        b.textContent = f.name;
+        b.title = "Run " + f.name;
+        b.onmousedown = (e) => e.preventDefault(); // keep the focus where it is
+        b.onclick = () => runFunction(panel, f.name);
+        what.appendChild(b);
+        tr.classList.add("run");
+        tr.onclick = (e) => { if (e.target !== b) b.click(); };
+      }
       if (f.description) { const d = document.createElement("div"); d.className = "desc"; d.textContent = f.description; what.appendChild(d); }
     }
     box.append(h, table);
   }
+}
+
+/** Run a function from the hotkey list, as if its key had been pressed in its panel. */
+function runFunction(panel, name) {
+  const target = panel === "global" ? S.panel : panel;
+  if (target === "table" && !S.table) return;
+  if (target === "table") focusTable(); else focusPrompt();
+  handle(S.editor.call({ op: "call", panel, name }));
 }
 
 function setFolded(folded) {
@@ -766,7 +791,9 @@ function wire() {
   g.addEventListener("blur", draw);
   document.addEventListener("keydown", tableKeydown);
 
+  g.addEventListener("focus", () => (S.panel = "table"));
   const pin = $("pin");
+  pin.addEventListener("focus", () => (S.panel = "prompt"));
   pin.addEventListener("keydown", promptKeydown);
   pin.addEventListener("focus", () => $("prompt").classList.add("focus"));
   pin.addEventListener("blur", () => $("prompt").classList.remove("focus"));

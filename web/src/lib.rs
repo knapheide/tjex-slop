@@ -112,6 +112,9 @@ pub enum Request {
     PromptState,
     /// The default key bindings, per panel.
     Hotkeys,
+    /// Run a function from the hotkey list by name (see
+    /// [`editor::Editor::call`]).
+    Call { panel: String, name: String },
 }
 
 /// Whether two views show the same table (cell widths are applied when
@@ -244,6 +247,7 @@ impl Session {
             Request::PromptCursor { cursor } => Ok(self.editor.set_cursor(cursor)),
             Request::PromptState => Ok(self.editor.state()),
             Request::Hotkeys => Ok(editor::hotkeys()),
+            Request::Call { panel, name } => Ok(self.editor.call(&panel, &name)),
             Request::Output => {
                 let value = self.value.as_ref().ok_or("no output")?;
                 Ok(json!({ "json": pretty(value) }))

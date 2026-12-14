@@ -60,17 +60,16 @@ impl Editor {
         let mut response = json!({});
         match panel {
             Panel::Table => match self.table_bindings.get(key) {
-                Some(action) => response["table"] = json!(format!("{action:?}")),
-                None => response = self.global(key),
+                Some(action) => response = table(action),
+                None => response = self.global(self.global_bindings.get(key)),
             },
             Panel::Prompt => match self.prompt_bindings.get(key) {
-                Some(PromptAction::Copy) => response["copy"] = json!(self.prompt.content()),
-                Some(action) => self.prompt.do_action(action),
+                Some(action) => response = self.prompt_action(action),
                 None => {
                     if let Some(c) = insertable(key) {
                         self.prompt.insert_char(c);
                     } else {
-                        response = self.global(key);
+                        response = self.global(self.global_bindings.get(key));
                         if response.get("unhandled").is_some()
                             && let Some(c) = text.and_then(insertable)
                         {
@@ -85,8 +84,41 @@ impl Editor {
         response
     }
 
-    fn global(&mut self, key: &str) -> Value {
-        match self.global_bindings.get(key) {
+    /// Run a function by its name in the hotkey list (`panel` is `global`,
+    /// `prompt` or `table`), as if one of its keys had been pressed.
+    pub fn call(&mut self, panel: &str, name: &str) -> Value {
+        fn find<A: Copy>(b: &KeyBindings<A>, name: &str) -> Option<A> {
+            b.functions
+                .iter()
+                .find(|f| f.name == name)
+                .map(|f| f.action)
+        }
+        let mut response = match panel {
+            "global" => match find(&self.global_bindings, name) {
+                Some(action) => self.global(Some(action)),
+                None => json!({ "unhandled": true }),
+            },
+            "prompt" => match find(&self.prompt_bindings, name) {
+                Some(action) => self.prompt_action(action),
+                None => json!({ "unhandled": true }),
+            },
+            "table" => find(&self.table_bindings, name).map_or(json!({ "unhandled": true }), table),
+            _ => json!({ "unhandled": true }),
+        };
+        response["state"] = self.state();
+        response
+    }
+
+    fn prompt_action(&mut self, action: PromptAction) -> Value {
+        match action {
+            PromptAction::Copy => return json!({ "copy": self.prompt.content() }),
+            action => self.prompt.do_action(action),
+        }
+        json!({})
+    }
+
+    fn global(&mut self, action: Option<GlobalAction>) -> Value {
+        match action {
             Some(GlobalAction::Undo) => self.prompt.undo(),
             Some(GlobalAction::Redo) => self.prompt.redo(),
             Some(action) => return json!({ "global": format!("{action:?}") }),
@@ -124,6 +156,10 @@ impl Editor {
     pub fn state(&self) -> Value {
         json!({ "text": self.prompt.content(), "cursor": self.prompt.cursor })
     }
+}
+
+fn table(action: TableAction) -> Value {
+    json!({ "table": format!("{action:?}") })
 }
 
 /// The default key bindings, as in the README's hotkey tables: per panel,
@@ -230,5 +266,19 @@ mod tests {
             .find(|f| f["name"] == "kill_line")
             .unwrap();
         assert_eq!(kill["keys"], json!(["C-k"]));
+    }
+
+    #[test]
+    fn call_by_name() {
+        let mut e = Editor::default();
+        typ(&mut e, ".a.b");
+        e.call("prompt", "backward_word");
+        e.call("prompt", "kill_line");
+        assert_eq!(text(&e), ".a.");
+        e.call("global", "undo");
+        assert_eq!(text(&e), ".a.b");
+        assert_eq!(e.call("table", "enter_cell")["table"], "EnterCell");
+        assert_eq!(e.call("global", "reload")["global"], "Reload");
+        assert_eq!(e.call("table", "nope")["unhandled"], true);
     }
 }
