@@ -223,6 +223,7 @@ impl Session {
                     KeepCursor::All => "all",
                     KeepCursor::Row => "row",
                     KeepCursor::Col => "col",
+                    KeepCursor::Transposed => "transposed",
                 };
                 Ok(json!({ "prompt": rewrite.prompt, "keep": keep }))
             }
@@ -384,6 +385,7 @@ fn parse_action(name: &str) -> Result<TableAction, String> {
         "delete_col" => DeleteCol,
         "select_col" => SelectCol,
         "sort_by_col" => SortByCol,
+        "transpose_data" => TransposeData,
         _ => return Err(format!("unknown action {name:?}")),
     })
 }

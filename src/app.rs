@@ -415,24 +415,17 @@ impl Tjex {
                     KeepCursor::All => Some(state),
                     KeepCursor::Row => Some(state.row_only()),
                     KeepCursor::Col => Some(state.col_only()),
+                    KeepCursor::Transposed => Some(TableState {
+                        cursor: Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1),
+                        content_base: Point::ZERO,
+                        ..state
+                    }),
                 };
                 if let Some(state) = state {
                     self.table_cursor_history
                         .insert(rewrite.prompt.clone(), state);
                 }
                 self.prompt.set_content(&rewrite.prompt);
-            }
-            TransposeData => {
-                // The data cell (r, c) moves to (c, r). Column 0 holds the
-                // row summaries and is not data, so the indices shift by one.
-                let state = self.table.state();
-                let cursor = Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1);
-                let state = TableState {
-                    cursor,
-                    content_base: Point::ZERO,
-                    ..state
-                };
-                self.prompt_append("transp", Some(state));
             }
             _ => unreachable!("handled by TablePanel::do_action"),
         }

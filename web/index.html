@@ -598,7 +598,8 @@ async function act(action) {
   if (res.error) { setStatus(res.error); return; }
   const { prompt, keep } = res.ok;
   const d = toData(S.cursor);
-  const mem = { all: d, row: { r: d.r, c: 0 }, col: { r: 0, c: d.c } }[keep];
+  // Column 0 holds the row summaries, so data cell (r, c) of the result is (c - 1, r + 1) here.
+  const mem = { all: d, row: { r: d.r, c: 0 }, col: { r: 0, c: d.c }, transposed: { r: Math.max(0, d.c - 1), c: d.r + 1 } }[keep];
   if (mem) S.memory.set(prompt, { ...mem, transposed: S.transposed });
   setPrompt(prompt);
 }
@@ -636,6 +637,7 @@ function doTable(name) {
     ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),
     DeleteRow: () => act("delete_row"), DeleteCol: () => act("delete_col"),
     SelectCol: () => act("select_col"), SortByCol: () => act("sort_by_col"),
+    TransposeData: () => act("transpose_data"),
     HexSigned: () => setIntFormat("hex_signed"), HexTwosComplement: () => setIntFormat("hex_twos_complement"),
     Transpose: toggleTranspose,
     HighlightCross: () => { S.cross = !S.cross; draw(); },

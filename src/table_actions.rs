@@ -25,6 +25,10 @@ pub enum KeepCursor {
     Row,
     /// Only the column (the row is reset).
     Col,
+    /// The cursor moves with the data to the transposed cell: data cell
+    /// (r, c) moves to (c, r). Column 0 holds the row summaries and is not
+    /// data, so on screen (x, y) becomes (y + 1, x - 1).
+    Transposed,
 }
 
 /// New prompt text for a table action.
@@ -48,6 +52,7 @@ pub fn rewrites_prompt(action: TableAction) -> bool {
             | DeleteCol
             | SelectCol
             | SortByCol
+            | TransposeData
     )
 }
 
@@ -125,6 +130,7 @@ pub fn rewrite_prompt(
                 append(&format!("sort_by({selector})"), KeepCursor::Col)
             }
         }
+        TransposeData => append("transp", KeepCursor::Transposed),
         _ => panic!("{action:?} does not rewrite the prompt"),
     };
     Ok(rewrite)
@@ -155,6 +161,7 @@ mod tests {
         );
         assert_eq!(rw(SelectCol, ".x", Int(0), s("b")), ".x | map_values(.b)");
         assert_eq!(rw(SortByCol, "", Int(0), Undefined), "sort");
+        assert_eq!(rw(TransposeData, ".a", Int(0), s("b")), ".a | transp");
         assert!(rewrite_prompt(SortByCol, "", &s("a"), &s("b")).is_err());
         assert!(rewrite_prompt(DeleteRow, "", &Undefined, &s("b")).is_err());
     }
