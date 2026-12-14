@@ -30,7 +30,8 @@ Tests for the Rust side run natively: `cd web && cargo test`.
 
 The page looks like the terminal version: the table fills the window, with
 the prompt and the status line at the bottom. A sidebar on the right, which
-folds away with the arrow at its edge, holds the input and the list of hotkeys.
+folds away with the arrow at its edge and can be resized by dragging its left
+border, holds the input and the list of hotkeys.
 
 The page starts with a small sample. Load your own data with **Open files…**,
 **Paste JSON…**, or by dropping files onto the page. Several files are slurped
