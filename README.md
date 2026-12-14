@@ -20,7 +20,7 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json
-(or as plain text, if it is a single string). It takes the table's place: `M-o` switches between it and the prompt, and `<tab>` from the prompt swaps the two without leaving the prompt.
+(or as plain text, if it is a single string).
 When you are done, exit with `C-g`.
 
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
