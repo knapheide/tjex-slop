@@ -110,14 +110,20 @@ pub fn normalize(v: &Value) -> Norm {
 }
 
 pub fn jq_available() -> bool {
-    let ok = Command::new("jq")
+    program_available("jq")
+}
+
+/// Whether `program` (jq, jaq or gojq) is installed. Panics if not and
+/// `TJEX_REQUIRE_ALL_JQS` is set.
+pub fn program_available(program: &str) -> bool {
+    let ok = Command::new(program)
         .arg("--version")
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .is_ok_and(|s| s.success());
     if !ok && std::env::var_os("TJEX_REQUIRE_ALL_JQS").is_some() {
-        panic!("jq is not installed");
+        panic!("{program} is not installed");
     }
     ok
 }
@@ -132,7 +138,12 @@ pub struct JqOutput {
 
 /// Run `jq -c filter` on `input`.
 pub fn run_jq(filter: &str, input: &str) -> JqOutput {
-    let mut child = Command::new("jq")
+    run_program("jq", filter, input)
+}
+
+/// Run `<program> -c filter` on `input`.
+pub fn run_program(program: &str, filter: &str, input: &str) -> JqOutput {
+    let mut child = Command::new(program)
         .args(["-c", filter])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
