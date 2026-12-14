@@ -108,6 +108,7 @@ cargo install --path .
 | `x` | hex_signed | Toggle: display integers as sign + 0x + absolute value in hexadecimal |
 | `X` | hex_twos_complement | Toggle: display integers as 0x + two's complement in hexadecimal, sign-extended to a common width per column.  |
 | `t` | transpose | Toggle: show the rows as columns and the columns as rows. Remembered per jq filter. The filter is not changed, and row and column actions still act on the rows and columns of the data.  |
+| `T` | transpose_data | Transpose the data by appending transp to the jq prompt: .[r][c] becomes .[c][r]. Missing cells become null in arrays.  |
 | `h` | highlight_cross | Toggle: highlight the row and column of the selected cell with the background color highlight_background.  |
 
 ### In Raw View

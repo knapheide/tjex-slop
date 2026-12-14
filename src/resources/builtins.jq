@@ -18,3 +18,42 @@ def expand($key; $prefix):
 
 def expand($key):
   expand($key; $key);
+
+# Transpose the data: .[r][c] becomes .[c][r]. The columns are the keys of the
+# rows that are arrays or objects. Each new row has the type of the input;
+# missing cells are null in arrays and omitted in objects. The result is an
+# array if all column keys are indices, otherwise an object.
+def transp:
+  def _get($c):
+    if ($c | type) == "number"
+    then (if type == "array" then .[$c] else null end)
+    else (if type == "object" then .[$c] else null end)
+    end;
+  def _has($c):
+    if ($c | type) == "number"
+    then (if type == "array" then $c < length else false end)
+    else (if type == "object" then has($c) else false end)
+    end;
+  if is_iterable | not then . else
+    . as $in
+    | (reduce (.[] | select(is_iterable) | to_entries[] | .key) as $k
+         ({seen: {}, keys: []};
+          ($k | tojson) as $id
+          | if .seen[$id] then . else .seen[$id] = true | .keys += [$k] end)
+       | .keys) as $cols
+    | if $cols == [] then (if type == "array" then [] else {} end)
+      else
+        [ $cols[] as $c
+          | { key: $c,
+              value: (if ($in | type) == "array"
+                      then [$in[] | _get($c)]
+                      else [$in | to_entries[] | select(.value | _has($c))
+                            | {key, value: (.value | _get($c))}]
+                           | from_entries
+                      end) } ]
+        | if ($cols | map(select(type != "number")) | length) == 0
+          then map(.value)
+          else map(.key |= tostring) | from_entries
+          end
+      end
+  end;

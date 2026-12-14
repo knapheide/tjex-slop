@@ -86,6 +86,7 @@ pub enum TableAction {
     HexSigned,
     HexTwosComplement,
     Transpose,
+    TransposeData,
     HighlightCross,
 }
 
@@ -217,6 +218,15 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
              column actions still act on the rows and columns of the data.\n",
         ),
         Transpose,
+    );
+    b.add(
+        &["T"],
+        "transpose_data",
+        Some(
+            "Transpose the data by appending transp to the jq prompt:\n\
+             .[r][c] becomes .[c][r]. Missing cells become null in arrays.\n",
+        ),
+        TransposeData,
     );
     b.add(
         &["h"],

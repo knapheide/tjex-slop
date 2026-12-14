@@ -116,7 +116,8 @@ Feeding via stdin rather than file arguments is what keeps this behaviour
 consistent across jq, jaq and gojq.
 
 The prelude (`builtins.jq`) defines `expand($key)`, used by the table's
-expand actions. Because it is textually prepended, it works with any jq
+expand actions, and `transp`, used by `transpose_data` (`T`) to swap the
+data's rows and columns. Because it is textually prepended, it works with any jq
 implementation without module support.
 
 jq's stdout is parsed as **a single JSON value**. If a filter produces
