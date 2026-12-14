@@ -175,11 +175,6 @@ impl TextEditPanel {
         self.content.iter().collect()
     }
 
-    /// The undo history (for frontends that display it).
-    pub fn history(&self) -> &History<TextEditPanelState> {
-        &self.history
-    }
-
     pub fn resize(&mut self, region: Region) {
         self.region = region.with_offset(self.region.offset);
         self.update_content_base();

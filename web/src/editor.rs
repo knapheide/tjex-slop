@@ -8,8 +8,9 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tjex::app::{GlobalAction, global_bindings};
+use tjex::app::{GlobalAction, default_bindings_info, global_bindings};
 use tjex::bindings::KeyBindings;
+use tjex::keys::reverse_alias;
 use tjex::table_panel::{TableAction, table_bindings};
 use tjex::text_panel::{PromptAction, TextEditPanel, prompt_bindings};
 
@@ -120,35 +121,32 @@ impl Editor {
         self.state()
     }
 
-    /// Undo or redo until the history is at `index`.
-    pub fn jump(&mut self, index: usize) -> Value {
-        if self.prompt.state() != *self.prompt.history().current() {
-            // Records the typing and goes back to where it started, like
-            // ESC does.
-            self.prompt.undo();
-        }
-        while self.prompt.history().position() > index {
-            self.prompt.undo();
-        }
-        while self.prompt.history().position() < index {
-            let before = self.prompt.history().position();
-            self.prompt.redo();
-            if self.prompt.history().position() == before {
-                break;
-            }
-        }
-        self.state()
-    }
-
     pub fn state(&self) -> Value {
-        let history = self.prompt.history();
-        json!({
-            "text": self.prompt.content(),
-            "cursor": self.prompt.cursor,
-            "history": history.entries().iter().map(|s| &s.content).collect::<Vec<_>>(),
-            "position": history.position(),
-        })
+        json!({ "text": self.prompt.content(), "cursor": self.prompt.cursor })
     }
+}
+
+/// The default key bindings, as in the README's hotkey tables: per panel,
+/// each function with its keys (by their readable names, e.g. `C-k`).
+pub fn hotkeys() -> Value {
+    let panels: Vec<Value> = default_bindings_info()
+        .into_iter()
+        .filter(|(panel, _)| ["global", "prompt", "table"].contains(panel))
+        .map(|(panel, functions)| {
+            let functions: Vec<Value> = functions
+                .iter()
+                .map(|f| {
+                    let keys: Vec<&str> = f.keys.iter().map(|k| reverse_alias(k)).collect();
+                    let description = (f.description.unwrap_or("").split_whitespace())
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    json!({ "name": f.name, "keys": keys, "description": description })
+                })
+                .collect();
+            json!({ "panel": panel, "functions": functions })
+        })
+        .collect();
+    json!(panels)
 }
 
 #[cfg(test)]
@@ -210,10 +208,27 @@ mod tests {
         assert_eq!(text(&e), ".a.b");
         e.key(Panel::Table, "ESC", None);
         assert_eq!(text(&e), ".a");
-        e.jump(3);
+        e.key(Panel::Prompt, "M-_", None);
+        e.key(Panel::Prompt, "M-_", None);
         assert_eq!(text(&e), ".a.b | x");
-        e.jump(0);
-        assert_eq!(text(&e), "");
-        assert_eq!(e.state()["position"], 0);
+    }
+
+    #[test]
+    fn hotkey_list() {
+        let h = hotkeys();
+        let names: Vec<&str> = h
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["panel"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["global", "prompt", "table"]);
+        let kill = h[1]["functions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "kill_line")
+            .unwrap();
+        assert_eq!(kill["keys"], json!(["C-k"]));
     }
 }

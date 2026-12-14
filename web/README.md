@@ -23,8 +23,12 @@ Tests for the Rust side run natively: `cd web && cargo test`.
 
 ## Using it
 
-The page starts with a small sample. Load your own data with **Open…**,
-**Paste JSON**, or by dropping files onto the page. Several files are slurped
+The page looks like the terminal version: the table fills the window, with
+the prompt and the status line at the bottom. A sidebar on the right, which
+folds away with the arrow at its edge, holds the input and the list of hotkeys.
+
+The page starts with a small sample. Load your own data with **Open files…**,
+**Paste JSON…**, or by dropping files onto the page. Several files are slurped
 into one array, as in the terminal version; **Slurp** does the same for all
 values of a single file.
 
@@ -34,9 +38,7 @@ go through tjex's own key bindings and its prompt editor, with the emacs
 bindings, kill ring (`C-k`, `M-d`, `C-y`, `M-y`) and undo history (`C-_`,
 `M-_`, `ESC`). `⏎` in the prompt re-runs the filter and `M-o` switches between
 prompt and table, as in the terminal. The mouse works too: click a cell to select it, double-click to
-enter it, and the inspector on the right offers the actions as buttons and
-shows the selected value as JSON. The history on the left is tjex's undo stack:
-click an entry to go back (or forward) to it.
+enter it, and click in the prompt to move its cursor.
 
 Differences to the terminal version:
 
@@ -51,8 +53,8 @@ Differences to the terminal version:
   does not bind type what the keyboard layout produces (e.g. `Option+5` for
   `[` on a German Mac); bound ones such as `Option+f` act as `M-f`.
 * There is no config file, so the default key bindings apply.
-* There is no raw view (`Tab` in the terminal); the inspector shows the
-  selected value as JSON, and `M-w` copies the whole output.
+* There is no raw view (`Tab` in the terminal); `M-w` copies the whole
+  output and `w` the selected cell.
 
 ## How it works
 

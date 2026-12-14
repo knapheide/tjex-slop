@@ -108,10 +108,10 @@ pub enum Request {
     PromptSet { text: String },
     /// Move the prompt's cursor.
     PromptCursor { cursor: usize },
-    /// Go to an entry of the prompt's history.
-    PromptJump { index: usize },
-    /// The prompt's text, cursor and history.
+    /// The prompt's text and cursor.
     PromptState,
+    /// The default key bindings, per panel.
+    Hotkeys,
 }
 
 /// Whether two views show the same table (cell widths are applied when
@@ -242,8 +242,8 @@ impl Session {
             Request::PromptInsert { text } => Ok(self.editor.insert(&text)),
             Request::PromptSet { text } => Ok(self.editor.set(&text)),
             Request::PromptCursor { cursor } => Ok(self.editor.set_cursor(cursor)),
-            Request::PromptJump { index } => Ok(self.editor.jump(index)),
             Request::PromptState => Ok(self.editor.state()),
+            Request::Hotkeys => Ok(editor::hotkeys()),
             Request::Output => {
                 let value = self.value.as_ref().ok_or("no output")?;
                 Ok(json!({ "json": pretty(value) }))
@@ -313,7 +313,7 @@ impl Session {
             "cols": table.col_keys.len(),
             "widths": widths,
             "col_headers": headers,
-            "corner": outer_keys_arrow(widths[0].max(3) as usize, view.transposed),
+            "corner": outer_keys_arrow(widths[0].max(1) as usize, view.transposed),
         });
         self.screen = screen;
         Ok(response)
