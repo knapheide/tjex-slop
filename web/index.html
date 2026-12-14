@@ -38,8 +38,13 @@ header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; pad
 .sep { color: var(--faint); }
 .promptrow { display: flex; gap: 10px; align-items: center; }
 .promptrow label { font-family: var(--mono); color: var(--accent); font-weight: 700; }
-#prompt { flex: 1 1 auto; min-width: 0; height: 38px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line2); background: #0b0d11; color: var(--text); font: 14px var(--mono); }
-#prompt:focus { outline: none; border-color: #3a5a9a; box-shadow: 0 0 0 2px #22355a; }
+#prompt { flex: 1 1 auto; min-width: 0; height: 38px; padding: 0 12px; border-radius: 6px; border: 1px solid var(--line2); background: #0b0d11; color: var(--text); font: 14px var(--mono); display: flex; align-items: center; position: relative; cursor: text; }
+#prompt.focus { border-color: #3a5a9a; box-shadow: 0 0 0 2px #22355a; }
+#ptext { position: relative; flex: 1 1 auto; min-width: 0; white-space: pre; overflow: hidden; line-height: 20px; }
+#pcur { border-radius: 1px; }
+.focus #pcur { background: var(--text); color: #0b0d11; }
+#pph { color: var(--faint); }
+#pin { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; }
 #status { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); white-space: nowrap; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--c2); flex: none; }
 .dot.busy { background: var(--c3); }
@@ -119,8 +124,11 @@ dialog textarea { width: 100%; height: 300px; background: #0b0d11; color: var(--
 <section id="filterbar">
   <nav id="crumbs" aria-label="Path"></nav>
   <div class="promptrow">
-    <label for="prompt">&gt;</label>
-    <input id="prompt" autocomplete="off" spellcheck="false" placeholder="jq filter, e.g. .items | map(select(.qty > 2))">
+    <label for="pin">&gt;</label>
+    <div id="prompt">
+      <textarea id="pin" aria-label="jq filter" autocomplete="off" autocapitalize="off" spellcheck="false" rows="1"></textarea>
+      <div id="ptext" aria-hidden="true"><span id="ppre"></span><span id="pcur"></span><span id="ppost"></span><span id="pph">jq filter, e.g. .items | map(select(.qty &gt; 2))</span></div>
+    </div>
     <span id="status"><span class="dot" id="dot"></span><span id="statustext"></span></span>
   </div>
   <pre id="detail"></pre>
@@ -143,7 +151,7 @@ dialog textarea { width: 100%; height: 300px; background: #0b0d11; color: var(--
     <div id="hints">
       <span>Arrows move · <span class="k">⏎</span> or double-click enters a cell · <span class="k">Alt+⏎</span> enters the row</span>
       <span><span class="k">e</span>/<span class="k">E</span> expand · <span class="k">k</span>/<span class="k">K</span> delete · <span class="k">m</span> keep column · <span class="k">s</span> sort</span>
-      <span><span class="k">Alt+o</span> or <span class="k">/</span> jumps to the prompt</span>
+      <span><span class="k">Alt+o</span> switches between prompt and table</span>
     </div>
   </main>
 
@@ -156,16 +164,16 @@ dialog textarea { width: 100%; height: 300px; background: #0b0d11; color: var(--
     <div>
       <h2>Actions</h2>
       <div class="actions">
-        <button class="btn" data-key="Enter">Enter cell <span class="k">⏎</span></button>
-        <button class="btn" data-key="Alt+Enter">Enter row <span class="k">Alt+⏎</span></button>
-        <button class="btn" data-key="e">Expand column <span class="k">e</span></button>
-        <button class="btn" data-key="E">Expand row <span class="k">E</span></button>
-        <button class="btn" data-key="m">Keep column <span class="k">m</span></button>
-        <button class="btn" data-key="s">Sort by column <span class="k">s</span></button>
-        <button class="btn" data-key="k">Delete column <span class="k">k</span></button>
-        <button class="btn" data-key="K">Delete row <span class="k">K</span></button>
-        <button class="btn" data-key="w">Copy value <span class="k">w</span></button>
-        <button class="btn" data-key="Alt+w">Copy output <span class="k">Alt+w</span></button>
+        <button class="btn" data-action="EnterCell">Enter cell <span class="k">⏎</span></button>
+        <button class="btn" data-action="EnterRow">Enter row <span class="k">Alt+⏎</span></button>
+        <button class="btn" data-action="ExpandCol">Expand column <span class="k">e</span></button>
+        <button class="btn" data-action="ExpandRow">Expand row <span class="k">E</span></button>
+        <button class="btn" data-action="SelectCol">Keep column <span class="k">m</span></button>
+        <button class="btn" data-action="SortByCol">Sort by column <span class="k">s</span></button>
+        <button class="btn" data-action="DeleteCol">Delete column <span class="k">k</span></button>
+        <button class="btn" data-action="DeleteRow">Delete row <span class="k">K</span></button>
+        <button class="btn" data-action="CopyCellContent">Copy value <span class="k">w</span></button>
+        <button class="btn" data-action="CopyContent">Copy output <span class="k">Alt+w</span></button>
       </div>
     </div>
     <div style="min-width:0;display:flex;flex-direction:column;gap:0">
@@ -299,7 +307,7 @@ const $ = (id) => document.getElementById(id);
 const S = {
   engine: null,
   inputName: "", inputSize: 0,
-  hist: [""], pos: 0,          // undo stack of prompts, like tjex's History
+  editor: null, prompt: null,  // tjex's prompt editor (wasm) and its last state
   current: null,               // filter whose table is shown
   intFormat: "decimal", transposed: false, cross: false, fullWidth: false, width: 50,
   table: null,                 // layout from the core
@@ -313,7 +321,7 @@ const S = {
 const view = () => ({ int_format: S.intFormat, transposed: S.transposed, max_cell_width: S.fullWidth ? null : S.width });
 const toData = (p, t = S.transposed) => (t ? { r: p.c, c: p.r } : { r: p.r, c: p.c });
 
-let CW = 7.8, RH = 24;
+let CW = 7.8, PCW = 8.4, RH = 24;
 const PAD = 8;
 function measure() {
   const probe = document.createElement("span");
@@ -321,6 +329,8 @@ function measure() {
   probe.textContent = "0".repeat(200);
   document.body.appendChild(probe);
   CW = probe.getBoundingClientRect().width / 200;
+  probe.style.fontSize = "14px";
+  PCW = probe.getBoundingClientRect().width / 200;
   probe.remove();
 }
 
@@ -336,7 +346,7 @@ function setStatus(kind, text, detail) {
 
 /** Run the prompt's filter, coalescing: only the newest filter is run next. */
 function schedule(force) {
-  const filter = $("prompt").value;
+  const filter = S.prompt.text;
   if (!force && filter === S.current && !S.running) return;
   S.queued = { filter };
   if (S.running) {
@@ -368,6 +378,10 @@ async function pump() {
   S.running = null;
   if (S.queued) { pump(); return; } // outdated already
   if (res.cancelled) return;
+  const toTable = S.toTableAfterRun;
+  S.toTableAfterRun = false;
+  S.lastRunOk = !!(res.ok && res.ok.table);
+  if (toTable && S.lastRunOk) setTimeout(focusTable);
   if (res.error) {
     const [first, ...rest] = res.error.split("\n");
     setStatus("err", first, rest.join("\n") || null);
@@ -564,67 +578,152 @@ async function inspect() {
   $("celljson").textContent = json === null ? "" : json.length > 50000 ? json.slice(0, 50000) + "\n…" : json;
 }
 
-// ---------------------------------------------------------------- prompt history (undo/redo)
+// ---------------------------------------------------------------- the prompt editor
 
-/** Typed text becomes a history entry when something structural happens, like in tjex. */
-function commitTyping() {
-  const v = $("prompt").value;
-  if (v !== S.hist[S.pos]) { S.hist = S.hist.slice(0, S.pos + 1); S.hist.push(v); S.pos++; }
+/**
+ * tjex's prompt editor and key bindings, in a wasm instance on the page
+ * itself: every key press is answered at once, and the editor survives
+ * restarts of the worker.
+ */
+class Editor {
+  static async create(module) {
+    const ed = new Editor();
+    ed.ex = (await WebAssembly.instantiate(module, {})).exports;
+    return ed;
+  }
+  call(req) {
+    const ex = this.ex, bytes = new TextEncoder().encode(JSON.stringify(req));
+    const ptr = ex.tjex_alloc(bytes.length);
+    new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+    const out = ex.tjex_call(ptr, bytes.length);
+    const res = JSON.parse(new TextDecoder().decode(new Uint8Array(ex.memory.buffer, out, ex.tjex_output_len())));
+    if (res.error) throw new Error(res.error);
+    return res.ok;
+  }
 }
-function setPrompt(v) {
-  commitTyping();
-  if (v === S.hist[S.pos]) return;
-  S.hist = S.hist.slice(0, S.pos + 1); S.hist.push(v); S.pos++;
-  $("prompt").value = v;
-  schedule();
+
+// Key names, as tjex::keys::key_name gives them in the terminal
+// (`a`, `\x0b` for C-k, `M-f`, `KEY_LEFT`, `kLFT5` for C-<left>, ...).
+const US_KEYS = {
+  Minus: ["-", "_"], Equal: ["=", "+"], BracketLeft: ["[", "{"], BracketRight: ["]", "}"],
+  Backslash: ["\\", "|"], Semicolon: [";", ":"], Quote: ["'", '"'], Comma: [",", "<"],
+  Period: [".", ">"], Slash: ["/", "?"], Backquote: ["`", "~"], Space: [" ", " "],
+};
+const SPECIAL_KEYS = {
+  ArrowUp: ["KEY_UP", "KEY_SR", "kUP"], ArrowDown: ["KEY_DOWN", "KEY_SF", "kDN"],
+  ArrowLeft: ["KEY_LEFT", "KEY_SLEFT", "kLFT"], ArrowRight: ["KEY_RIGHT", "KEY_SRIGHT", "kRIT"],
+  Home: ["KEY_HOME", "KEY_SHOME", "kHOM"], End: ["KEY_END", "KEY_SEND", "kEND"],
+  PageUp: ["KEY_PPAGE", "KEY_SPREVIOUS", "kPRV"], PageDown: ["KEY_NPAGE", "KEY_SNEXT", "kNXT"],
+  Delete: ["KEY_DC", "KEY_SDC", "kDC"], Insert: ["KEY_IC", "KEY_SIC", "kIC"],
+};
+
+/** The key's character on a US layout: Alt (Option on macOS) changes e.key. */
+function physicalChar(e) {
+  const c = e.code, s = e.shiftKey;
+  if (/^Key[A-Z]$/.test(c)) return s ? c[3] : c[3].toLowerCase();
+  if (/^Digit\d$/.test(c)) return s ? ")!@#$%^&*("[+c[5]] : c[5];
+  return US_KEYS[c] ? US_KEYS[c][s ? 1 : 0] : null;
+}
+
+function controlChar(c) {
+  if (/^[a-zA-Z]$/.test(c)) return String.fromCharCode(c.toLowerCase().charCodeAt(0) - 96);
+  if (c >= "4" && c <= "7") return String.fromCharCode(c.charCodeAt(0) - 52 + 0x1c);
+  return { " ": "\0", "@": "\0", "2": "\0", "[": "\x1b", "3": "\x1b", "\\": "\x1c", "]": "\x1d", "^": "\x1e", "_": "\x1f", "/": "\x1f" }[c] ?? c;
+}
+
+/**
+ * `{name, text}` for a key press: `name` as in the terminal, `text` the
+ * character the layout produced with Alt (typed if `M-…` is unbound, so
+ * Option+5 still types `[` on a German Mac). `null` for keys without a name.
+ */
+function keyName(e) {
+  const altGr = e.getModifierState && e.getModifierState("AltGraph");
+  const alt = e.altKey && !altGr, ctrl = e.ctrlKey && !altGr, shift = e.shiftKey;
+  let name, special = true;
+  if (SPECIAL_KEYS[e.key]) {
+    const [plain, shifted, base] = SPECIAL_KEYS[e.key];
+    name = !shift && !alt && !ctrl ? plain : shift && !alt && !ctrl ? shifted : base + (1 + shift + 2 * alt + 4 * ctrl);
+  } else if (e.key === "Enter") { name = "\n"; special = false; }
+  else if (e.key === "Tab") { if (shift) name = "KEY_BTAB"; else { name = "\t"; special = false; } }
+  else if (e.key === "Backspace") { name = ctrl ? "\x08" : "KEY_BACKSPACE"; special = false; }
+  else if (e.key === "Escape") return { name: alt ? "M-ESC" : "ESC" };
+  else if (/^F\d\d?$/.test(e.key)) return { name: `KEY_F(${e.key.slice(1)})` };
+  else if ([...e.key].length === 1) {
+    let c = e.key;
+    if (alt || ctrl) c = physicalChar(e) ?? c;
+    name = ctrl ? controlChar(c) : c;
+    special = false;
+  } else return null; // modifiers, dead keys, IME
+  return { name: alt && !special ? "M-" + name : name, text: alt && !ctrl && [...e.key].length === 1 ? e.key : null };
+}
+
+function promptFocused() { return document.activeElement === $("pin"); }
+
+/** Show a new editor state; re-run the filter if the text changed. */
+function applyState(st) {
+  const changed = !S.prompt || st.text !== S.prompt.text;
+  S.prompt = st;
+  renderPrompt();
   renderHistory();
+  if (changed) schedule();
 }
-function jump(pos) {
-  commitTyping();
-  S.pos = Math.max(0, Math.min(pos, S.hist.length - 1));
-  $("prompt").value = S.hist[S.pos];
-  schedule();
-  renderHistory();
+
+function renderPrompt() {
+  const { text, cursor } = S.prompt, chars = [...text];
+  $("ppre").textContent = chars.slice(0, cursor).join("");
+  $("pcur").textContent = chars[cursor] ?? " ";
+  $("ppost").textContent = chars.slice(cursor + 1).join("");
+  $("pph").style.display = text ? "none" : "";
+  // Keep the cursor visible, like tjex's horizontal scrolling.
+  const box = $("ptext"), cur = $("pcur");
+  if (cur.offsetLeft < box.scrollLeft) box.scrollLeft = cur.offsetLeft;
+  else if (cur.offsetLeft + cur.offsetWidth > box.scrollLeft + box.clientWidth) box.scrollLeft = cur.offsetLeft + cur.offsetWidth - box.clientWidth;
 }
-const undo = () => { commitTyping(); jump(S.pos - 1); };
-const redo = () => jump(S.pos + 1);
+
+function setPrompt(text) { applyState(S.editor.call({ op: "prompt_set", text })); }
+function jump(index) { applyState(S.editor.call({ op: "prompt_jump", index })); }
+
+/** Run what a key press (or button) asked for. */
+function handle(res) {
+  if (res.state) applyState(res.state);
+  if (res.copy !== undefined) copy(res.copy, "the filter");
+  if (res.table) doTable(res.table);
+  if (res.global) doGlobal(res.global);
+}
 
 function renderHistory() {
-  const list = $("histlist");
-  list.replaceChildren(...S.hist.map((h, i) => {
+  const { history, position } = S.prompt;
+  $("histlist").replaceChildren(...history.map((h, i) => {
     const b = document.createElement("button");
-    b.className = "hist" + (i === S.pos ? " cur" : i > S.pos ? " redo" : "");
+    b.className = "hist" + (i === position ? " cur" : i > position ? " redo" : "");
     b.textContent = h === "" ? "." : h;
     b.onclick = () => jump(i);
     return b;
   }));
   // Crumbs: how each step up to here extended the one before.
-  const crumbs = [];
-  for (let i = 0; i <= S.pos; i++) {
-    const h = S.hist[i], prev = i ? S.hist[i - 1] : "";
-    let label = h.startsWith(prev) && i ? h.slice(prev.length).replace(/^\s*\|\s*/, "") : h || ".";
-    if (!label.trim()) continue;
-    crumbs.push([label, i]);
-  }
   const nav = $("crumbs");
   nav.replaceChildren();
-  crumbs.forEach(([label, i], k) => {
-    if (k) { const s = document.createElement("span"); s.className = "sep"; s.textContent = "›"; nav.appendChild(s); }
+  let first = true;
+  for (let i = 0; i <= position; i++) {
+    const h = history[i], prev = i ? history[i - 1] : "";
+    const label = i && h.startsWith(prev) ? h.slice(prev.length).replace(/^\s*\|\s*/, "") : h || ".";
+    if (!label.trim()) continue;
+    if (!first) { const s = document.createElement("span"); s.className = "sep"; s.textContent = "›"; nav.appendChild(s); }
+    first = false;
     const b = document.createElement("button");
-    b.className = "crumb" + (i === S.pos ? " cur" : "");
+    b.className = "crumb" + (i === position ? " cur" : "");
     b.textContent = label;
-    b.title = S.hist[i] || ".";
-    if (i !== S.pos) b.onclick = () => jump(i);
+    b.title = h || ".";
+    if (i !== position) b.onclick = () => jump(i);
     nav.appendChild(b);
-  });
+  }
 }
 
 // ---------------------------------------------------------------- actions
 
 async function act(action) {
   if (!S.table) return;
-  commitTyping();
-  const res = await S.engine.post({ op: "rewrite", action, prompt: $("prompt").value, view: view(), row: S.cursor.r, col: S.cursor.c });
+  const res = await S.engine.post({ op: "rewrite", action, prompt: S.prompt.text, view: view(), row: S.cursor.r, col: S.cursor.c });
   if (res.error) { toast(res.error); return; }
   const { prompt, keep } = res.ok;
   const d = toData(S.cursor);
@@ -665,79 +764,78 @@ function syncButtons() {
 
 function pageRows() { return Math.max(1, Math.floor($("grid").clientHeight / RH) - 1); }
 
-/** Table key bindings, named like tjex's (see the README). */
-function tableKey(k) {
+/** Table functions, by their names in tjex (TableAction). */
+function doTable(name) {
   const T = S.table;
-  const map = {
-    ArrowUp: () => moveCursor(-1), "p": () => moveCursor(-1), "C-p": () => moveCursor(-1),
-    ArrowDown: () => moveCursor(1), "n": () => moveCursor(1), "C-n": () => moveCursor(1),
-    ArrowLeft: () => moveCursor(0, -1), "b": () => moveCursor(0, -1), "C-b": () => moveCursor(0, -1),
-    ArrowRight: () => moveCursor(0, 1), "f": () => moveCursor(0, 1), "C-f": () => moveCursor(0, 1),
-    "M-<": () => moveCursor(0, 0, { r: 0 }), "M->": () => T && moveCursor(0, 0, { r: T.rows - 1 }),
-    PageDown: () => moveCursor(pageRows()), PageUp: () => moveCursor(-pageRows()),
-    End: () => T && moveCursor(0, 0, { c: T.cols - 1 }), "C-e": () => T && moveCursor(0, 0, { c: T.cols - 1 }),
-    Home: () => moveCursor(0, 0, { c: 0 }), "C-a": () => moveCursor(0, 0, { c: 0 }),
-    "l": () => { S.fullWidth = !S.fullWidth; relayout(); },
-    "+": () => { S.width++; S.fullWidth = false; relayout(); },
-    "-": () => { S.width = Math.max(1, S.width - 1); S.fullWidth = false; relayout(); },
-    "M-w": copyOutput, "w": copyCell,
-    "Enter": () => act("enter_cell"), "M-Enter": () => act("enter_row"),
-    "E": () => act("expand_row"), "e": () => act("expand_col"),
-    "K": () => act("delete_row"), "k": () => act("delete_col"),
-    "m": () => act("select_col"), "s": () => act("sort_by_col"),
-    "x": () => setIntFormat("hex_signed"), "X": () => setIntFormat("hex_twos_complement"),
-    "t": toggleTranspose,
-    "h": () => { S.cross = !S.cross; syncButtons(); draw(); },
-    "g": () => schedule(true),
-    "/": focusPrompt,
-  };
-  const f = map[k];
-  if (f) { f(); return true; }
-  return false;
+  const f = {
+    Up: () => moveCursor(-1), Down: () => moveCursor(1), Left: () => moveCursor(0, -1), Right: () => moveCursor(0, 1),
+    FirstRow: () => moveCursor(0, 0, { r: 0 }), LastRow: () => T && moveCursor(0, 0, { r: T.rows - 1 }),
+    NextPage: () => moveCursor(pageRows()), PrevPage: () => moveCursor(-pageRows()),
+    LastCol: () => T && moveCursor(0, 0, { c: T.cols - 1 }), FirstCol: () => moveCursor(0, 0, { c: 0 }),
+    FullWidth: () => { S.fullWidth = !S.fullWidth; relayout(); syncButtons(); },
+    IncWidth: () => { S.width++; S.fullWidth = false; relayout(); },
+    DecWidth: () => { S.width = Math.max(1, S.width - 1); S.fullWidth = false; relayout(); },
+    CopyContent: copyOutput, CopyCellContent: copyCell,
+    EnterCell: () => act("enter_cell"), EnterRow: () => act("enter_row"),
+    ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),
+    DeleteRow: () => act("delete_row"), DeleteCol: () => act("delete_col"),
+    SelectCol: () => act("select_col"), SortByCol: () => act("sort_by_col"),
+    HexSigned: () => setIntFormat("hex_signed"), HexTwosComplement: () => setIntFormat("hex_twos_complement"),
+    Transpose: toggleTranspose,
+    HighlightCross: () => { S.cross = !S.cross; syncButtons(); draw(); },
+  }[name];
+  if (f) f();
 }
 
-function globalKey(k) {
-  const map = {
-    "Escape": undo, "C-_": undo, "M-_": redo,
-    "M-o": toggleFocus, "C-o": toggleFocus,
-  };
-  const f = map[k];
-  if (f) { f(); return true; }
-  return false;
+/** Global functions other than undo/redo (which the editor does itself). */
+function doGlobal(name) {
+  if (name === "ToggleActive") toggleActive();
+  else if (name === "Reload") schedule(true);
+  else if (name === "AddToHistory") toast("There is no shell history to add to in the browser.");
 }
 
-function keyName(e) {
-  let k = e.key;
-  if (e.altKey) {
-    // Alt changes e.key on some layouts; use the physical key.
-    const code = { KeyW: "w", KeyO: "o", Enter: "Enter", Minus: "_", Comma: "<", Period: ">" }[e.code];
-    if (code) k = code;
-    return "M-" + k;
-  }
-  if (e.ctrlKey && k.length === 1) return "C-" + k.toLowerCase();
-  if (e.ctrlKey && e.key === "-") return "C-_";
-  if (e.ctrlKey || e.metaKey) return null;
-  return k;
-}
-
-function focusPrompt() { $("prompt").focus(); }
+function focusPrompt() { $("pin").focus(); }
 function focusTable() { if (S.table) $("grid").focus(); }
-function toggleFocus() { document.activeElement === $("prompt") ? (commitTyping(), schedule(true), focusTable()) : focusPrompt(); }
 
-document.addEventListener("keydown", (e) => {
-  if ($("pastedlg").open) return;
+/** Like tjex: switching to the table waits for the filter, and needs a table. */
+function toggleActive() {
+  if (!promptFocused()) return focusPrompt();
+  if (S.running || S.queued) S.toTableAfterRun = true;
+  else if (S.lastRunOk) focusTable();
+}
+
+// Keys in the prompt: everything goes to tjex's editor, except what the
+// browser must keep (focus navigation, Cmd shortcuts, native copy/paste).
+const BROWSER_KEYS = new Set(["\t", "KEY_BTAB", "\x16", "\x03", "\x18"]); // Tab, C-v, C-c, C-x
+function promptKeydown(e) {
+  if (e.isComposing || e.metaKey) return;
   const k = keyName(e);
-  if (!k) return;
-  const inPrompt = document.activeElement === $("prompt");
-  if (inPrompt) {
-    if (k === "Enter" || k === "ArrowDown") { e.preventDefault(); commitTyping(); schedule(true); focusTable(); return; }
-    if (globalKey(k)) { e.preventDefault(); return; }
-    return; // everything else edits the prompt
+  if (!k || BROWSER_KEYS.has(k.name)) return;
+  const res = S.editor.call({ op: "key", panel: "prompt", key: k.name, text: k.text });
+  if (res.unhandled) return;
+  e.preventDefault();
+  e.stopPropagation();
+  handle(res);
+}
+
+function tableKeydown(e) {
+  if ($("pastedlg").open || promptFocused() || e.metaKey) return;
+  const t = document.activeElement;
+  if (t && t !== $("grid") && t !== document.body) {
+    // Buttons keep Enter/Space; the history list keeps its own clicks.
+    if (t.tagName === "BUTTON" && (e.key === "Enter" || e.key === " ")) return;
+    if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") return;
   }
-  const tag = document.activeElement && document.activeElement.tagName;
-  if (tag === "BUTTON" && (k === "Enter" || k === " ")) return;
-  if (tableKey(k) || globalKey(k)) e.preventDefault();
-});
+  const k = keyName(e);
+  if (!k || BROWSER_KEYS.has(k.name)) return;
+  const res = S.editor.call({ op: "key", panel: "table", key: k.name });
+  if (res.unhandled) {
+    if (k.name === "/") { e.preventDefault(); focusPrompt(); } // a web extra
+    return;
+  }
+  e.preventDefault();
+  handle(res);
+}
 
 // ---------------------------------------------------------------- input
 
@@ -753,9 +851,9 @@ async function setInput(files, name) {
   if (res.error) { setStatus("err", "Could not read the input", res.error); showEmpty("The input is not valid JSON."); S.table = null; S.current = null; return; }
   $("footstate").textContent = `${res.ok.inputs} input value${res.ok.inputs === 1 ? "" : "s"} · ${fmtSize(S.inputSize)}`;
   S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear();
-  S.hist = [""]; S.pos = 0; $("prompt").value = "";
-  renderHistory();
-  schedule(true);
+  S.editor = await Editor.create(S.module); // a fresh prompt and history
+  S.prompt = null;
+  applyState(S.editor.call({ op: "prompt_state" })); // runs "."
 }
 
 async function openFiles(list) {
@@ -786,20 +884,45 @@ function wire() {
   g.addEventListener("dblclick", (e) => { if (e.target.closest(".cell:not(.hdr)")) act("enter_cell"); });
   g.addEventListener("focus", draw); g.addEventListener("blur", draw);
 
-  $("prompt").addEventListener("input", () => schedule());
-  $("prompt").addEventListener("blur", commitTyping);
+  const pin = $("pin");
+  pin.addEventListener("keydown", promptKeydown);
+  pin.addEventListener("focus", () => $("prompt").classList.add("focus"));
+  pin.addEventListener("blur", () => $("prompt").classList.remove("focus"));
+  pin.addEventListener("paste", (e) => {
+    e.preventDefault();
+    applyState(S.editor.call({ op: "prompt_insert", text: e.clipboardData.getData("text/plain") }));
+  });
+  // Text that arrives without a handled key press: IME, dead keys, phones.
+  pin.addEventListener("input", (e) => {
+    if (e.isComposing) return;
+    const text = pin.value;
+    pin.value = "";
+    if (text) applyState(S.editor.call({ op: "prompt_insert", text }));
+  });
+  pin.addEventListener("compositionend", () => {
+    const text = pin.value;
+    pin.value = "";
+    if (text) applyState(S.editor.call({ op: "prompt_insert", text }));
+  });
+  $("prompt").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    focusPrompt();
+    const box = $("ptext"), x = e.clientX - box.getBoundingClientRect().left + box.scrollLeft;
+    const cursor = Math.max(0, Math.min([...S.prompt.text].length, Math.round(x / PCW)));
+    applyState(S.editor.call({ op: "prompt_cursor", cursor }));
+  });
+  document.addEventListener("keydown", tableKeydown);
 
-  document.querySelectorAll("[data-key]").forEach((b) => b.addEventListener("click", () => {
-    const k = b.dataset.key.replace("Alt+", "M-");
-    tableKey(k);
+  document.querySelectorAll("[data-action]").forEach((b) => b.addEventListener("click", () => {
+    doTable(b.dataset.action);
     focusTable();
   }));
   $("b-transpose").onclick = toggleTranspose;
   $("b-hex").onclick = () => setIntFormat("hex_signed");
   $("b-twos").onclick = () => setIntFormat("hex_twos_complement");
-  $("b-cross").onclick = () => tableKey("h");
-  $("b-full").onclick = () => tableKey("l");
-  $("b-copyfilter").onclick = () => copy($("prompt").value || ".", "the filter");
+  $("b-cross").onclick = () => doTable("HighlightCross");
+  $("b-full").onclick = () => doTable("FullWidth");
+  $("b-copyfilter").onclick = () => copy(S.prompt.text || ".", "the filter");
 
   $("open").onclick = () => $("file").click();
   $("file").onchange = (e) => openFiles(e.target.files);
@@ -823,9 +946,9 @@ function wire() {
 (async function main() {
   measure();
   wire();
-  renderHistory();
   try {
-    S.engine = new Engine(await loadModule());
+    S.module = await loadModule();
+    S.engine = new Engine(S.module);
   } catch (e) {
     setStatus("err", "Could not start WebAssembly", String(e));
     return;

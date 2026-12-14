@@ -4,7 +4,13 @@
 //! actions into jq filters) and jaq, compiled to WebAssembly. The page talks
 //! to it through one function, [`tjex_call`], which takes a JSON request and
 //! returns a JSON response (see [`Request`]).
+//!
+//! The page uses two instances of the module: one in a Web Worker for the
+//! data (`load`, `run`, ...), which can be killed and restarted to cancel a
+//! slow filter, and one on the page itself for the prompt editor and key
+//! handling (`key`, `prompt_*`), which must answer every key press at once.
 
+mod editor;
 mod jaq;
 
 use std::cell::RefCell;
@@ -89,6 +95,23 @@ pub enum Request {
     },
     /// The whole current output as pretty-printed JSON.
     Output,
+    /// A key press, by its curses-style name, in the prompt or the table
+    /// (see [`editor::Editor::key`]).
+    Key {
+        panel: editor::Panel,
+        key: String,
+        text: Option<String>,
+    },
+    /// Insert pasted text into the prompt.
+    PromptInsert { text: String },
+    /// Replace the prompt, recording the change in its history.
+    PromptSet { text: String },
+    /// Move the prompt's cursor.
+    PromptCursor { cursor: usize },
+    /// Go to an entry of the prompt's history.
+    PromptJump { index: usize },
+    /// The prompt's text, cursor and history.
+    PromptState,
 }
 
 /// Whether two views show the same table (cell widths are applied when
@@ -157,6 +180,7 @@ fn style(attr: Attr) -> u8 {
 
 #[derive(Default)]
 struct Session {
+    editor: editor::Editor,
     inputs: Vec<jaq_json::Val>,
     value: Option<Value>,
     /// The current output as a table, untransposed and in decimal.
@@ -214,6 +238,12 @@ impl Session {
                     "type": cell.map(type_name),
                 }))
             }
+            Request::Key { panel, key, text } => Ok(self.editor.key(panel, &key, text.as_deref())),
+            Request::PromptInsert { text } => Ok(self.editor.insert(&text)),
+            Request::PromptSet { text } => Ok(self.editor.set(&text)),
+            Request::PromptCursor { cursor } => Ok(self.editor.set_cursor(cursor)),
+            Request::PromptJump { index } => Ok(self.editor.jump(index)),
+            Request::PromptState => Ok(self.editor.state()),
             Request::Output => {
                 let value = self.value.as_ref().ok_or("no output")?;
                 Ok(json!({ "json": pretty(value) }))

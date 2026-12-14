@@ -28,9 +28,12 @@ The page starts with a small sample. Load your own data with **Open…**,
 into one array, as in the terminal version; **Slurp** does the same for all
 values of a single file.
 
-The keys are the terminal version's (`⏎` enters a cell, `ESC` goes back up,
-`e`/`E`, `k`/`K`, `m`, `s`, `x`/`X`, `t`, `h`, `l`, `+`/`-`, `w`, `Alt+w`,
-`Alt+o` …). The mouse works too: click a cell to select it, double-click to
+The keys are the terminal version's, and are handled by the same code: key
+presses get the names the terminal gives them (`C-k`, `M-f`, `kLFT5`, …) and
+go through tjex's own key bindings and its prompt editor, with the emacs
+bindings, kill ring (`C-k`, `M-d`, `C-y`, `M-y`) and undo history (`C-_`,
+`M-_`, `ESC`). `⏎` in the prompt re-runs the filter and `M-o` switches between
+prompt and table, as in the terminal. The mouse works too: click a cell to select it, double-click to
 enter it, and the inspector on the right offers the actions as buttons and
 shows the selected value as JSON. The history on the left (and the crumbs above
 the prompt) are tjex's undo stack.
@@ -41,8 +44,13 @@ Differences to the terminal version:
   terminal version can be configured to use jaq too).
 * Filters that need the outside world don't work: `input`/`inputs`, `$ENV`,
   `now`, `debug` output, and `M-⏎` (adding to the shell history).
-* The prompt is a normal text field rather than tjex's emacs-style editor
-  (no kill ring).
+* A few keys belong to the browser: `Tab` moves the focus, `C-v`, `C-c`
+  and `C-x` (and Cmd shortcuts on macOS) paste, copy and cut, and some
+  browsers never pass `C-n`, `C-t` and `C-w` to a page (use the arrow keys or
+  `n`/`p` in the table instead of `C-n`/`C-p`). `Alt` combinations that tjex
+  does not bind type what the keyboard layout produces (e.g. `Option+5` for
+  `[` on a German Mac); bound ones such as `Option+f` act as `M-f`.
+* There is no config file, so the default key bindings apply.
 
 ## How it works
 
@@ -64,6 +72,12 @@ index.html (UI)  ──postMessage──▶  Web Worker  ──tjex_call(json)�
   alignment, hex display, scientific notation and truncation are exactly the
   terminal version's. Rows are fetched in chunks as you scroll; the grid is
   virtualized in both directions, so large tables stay fast.
+* A second instance of the module runs on the page itself for key handling
+  (`key`, `prompt_*`, see `src/editor.rs`): it dispatches key names like
+  `Tjex::handle_key` and holds the prompt as tjex's `TextEditPanel`. It
+  answers each key press at once and is never restarted, so the prompt and its
+  history survive cancelled filters. A hidden textarea keeps the focus, so
+  pasting, dead keys and input methods still work.
 * `rewrite` turns a table action into a new filter with
   `tjex::table_actions::rewrite_prompt`, which the terminal version uses as
   well.

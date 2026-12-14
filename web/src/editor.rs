@@ -1,0 +1,219 @@
+//! Key handling and the prompt editor, as in the terminal version.
+//!
+//! The page sends key presses by their curses-style names (the same names
+//! `tjex::keys::key_name` gives in the terminal, and that the config file
+//! uses). They are dispatched like `Tjex::handle_key` does: first the active
+//! panel's bindings, then the global ones. The prompt is tjex's own
+//! [`TextEditPanel`], with its emacs bindings, kill ring and undo history.
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tjex::app::{GlobalAction, global_bindings};
+use tjex::bindings::KeyBindings;
+use tjex::table_panel::{TableAction, table_bindings};
+use tjex::text_panel::{PromptAction, TextEditPanel, prompt_bindings};
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Panel {
+    Prompt,
+    Table,
+}
+
+pub struct Editor {
+    prompt: TextEditPanel,
+    prompt_bindings: KeyBindings<PromptAction>,
+    table_bindings: KeyBindings<TableAction>,
+    global_bindings: KeyBindings<GlobalAction>,
+}
+
+impl Default for Editor {
+    fn default() -> Self {
+        Editor {
+            prompt: TextEditPanel::new(""),
+            prompt_bindings: prompt_bindings(),
+            table_bindings: table_bindings(),
+            global_bindings: global_bindings(),
+        }
+    }
+}
+
+/// A character that may be inserted into the prompt.
+fn insertable(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c != '\n' && !c.is_control() => Some(c),
+        _ => None,
+    }
+}
+
+impl Editor {
+    /// Handle a key press in `panel`. `text` is the character the keyboard
+    /// layout produced, if any: it is inserted when `key` is not bound (e.g.
+    /// `M-5` on a layout where Option+5 types `[`).
+    ///
+    /// The response names what the page has to do (`"table"`: a table
+    /// action, `"global"`: a global action other than undo/redo, `"copy"`:
+    /// copy the prompt), or `"unhandled": true`.
+    pub fn key(&mut self, panel: Panel, key: &str, text: Option<&str>) -> Value {
+        let mut response = json!({});
+        match panel {
+            Panel::Table => match self.table_bindings.get(key) {
+                Some(action) => response["table"] = json!(format!("{action:?}")),
+                None => response = self.global(key),
+            },
+            Panel::Prompt => match self.prompt_bindings.get(key) {
+                Some(PromptAction::Copy) => response["copy"] = json!(self.prompt.content()),
+                Some(action) => self.prompt.do_action(action),
+                None => {
+                    if let Some(c) = insertable(key) {
+                        self.prompt.insert_char(c);
+                    } else {
+                        response = self.global(key);
+                        if response.get("unhandled").is_some()
+                            && let Some(c) = text.and_then(insertable)
+                        {
+                            self.prompt.insert_char(c);
+                            response = json!({});
+                        }
+                    }
+                }
+            },
+        }
+        response["state"] = self.state();
+        response
+    }
+
+    fn global(&mut self, key: &str) -> Value {
+        match self.global_bindings.get(key) {
+            Some(GlobalAction::Undo) => self.prompt.undo(),
+            Some(GlobalAction::Redo) => self.prompt.redo(),
+            Some(action) => return json!({ "global": format!("{action:?}") }),
+            None => return json!({ "unhandled": true }),
+        }
+        json!({})
+    }
+
+    /// Insert pasted text. Line breaks and tabs become spaces.
+    pub fn insert(&mut self, text: &str) -> Value {
+        for c in text.chars() {
+            let c = if c == '\n' || c == '\r' || c == '\t' {
+                ' '
+            } else {
+                c
+            };
+            if !c.is_control() {
+                self.prompt.insert_char(c);
+            }
+        }
+        self.state()
+    }
+
+    /// Replace the prompt (a table action), recording it in the history.
+    pub fn set(&mut self, text: &str) -> Value {
+        self.prompt.set_content(text);
+        self.state()
+    }
+
+    pub fn set_cursor(&mut self, cursor: usize) -> Value {
+        self.prompt.set_cursor(cursor);
+        self.state()
+    }
+
+    /// Undo or redo until the history is at `index`.
+    pub fn jump(&mut self, index: usize) -> Value {
+        if self.prompt.state() != *self.prompt.history().current() {
+            // Records the typing and goes back to where it started, like
+            // ESC does.
+            self.prompt.undo();
+        }
+        while self.prompt.history().position() > index {
+            self.prompt.undo();
+        }
+        while self.prompt.history().position() < index {
+            let before = self.prompt.history().position();
+            self.prompt.redo();
+            if self.prompt.history().position() == before {
+                break;
+            }
+        }
+        self.state()
+    }
+
+    pub fn state(&self) -> Value {
+        let history = self.prompt.history();
+        json!({
+            "text": self.prompt.content(),
+            "cursor": self.prompt.cursor,
+            "history": history.entries().iter().map(|s| &s.content).collect::<Vec<_>>(),
+            "position": history.position(),
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn typ(e: &mut Editor, s: &str) {
+        for c in s.chars() {
+            e.key(Panel::Prompt, &c.to_string(), None);
+        }
+    }
+
+    fn text(e: &Editor) -> String {
+        e.state()["text"].as_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn emacs_editing() {
+        let mut e = Editor::default();
+        typ(&mut e, ".foo | .bar");
+        e.key(Panel::Prompt, "\x01", None); // C-a
+        e.key(Panel::Prompt, "M-f", None);
+        e.key(Panel::Prompt, "\x0b", None); // C-k
+        assert_eq!(text(&e), ".foo");
+        e.key(Panel::Prompt, "\x01", None);
+        e.key(Panel::Prompt, "\x19", None); // C-y
+        assert_eq!(text(&e), " | .bar.foo");
+        e.key(Panel::Prompt, "\x1f", None); // C-_
+        assert_eq!(text(&e), ".foo");
+        e.key(Panel::Prompt, "M-_", None);
+        assert_eq!(text(&e), " | .bar.foo");
+        e.key(Panel::Prompt, "KEY_BACKSPACE", None);
+        assert_eq!(text(&e), " | .ba.foo");
+        assert_eq!(e.state()["cursor"], 6);
+    }
+
+    #[test]
+    fn dispatch() {
+        let mut e = Editor::default();
+        assert_eq!(e.key(Panel::Table, "KEY_UP", None)["table"], "Up");
+        assert_eq!(e.key(Panel::Table, "\n", None)["table"], "EnterCell");
+        assert_eq!(e.key(Panel::Prompt, "\n", None)["global"], "Reload");
+        assert_eq!(e.key(Panel::Prompt, "M-o", None)["global"], "ToggleActive");
+        assert_eq!(e.key(Panel::Prompt, "KEY_F(5)", None)["unhandled"], true);
+        // An unbound Alt combination types what the layout produces.
+        e.key(Panel::Prompt, "M-5", Some("["));
+        assert_eq!(text(&e), "[");
+        assert_eq!(e.key(Panel::Prompt, "M-w", None)["copy"], "[");
+    }
+
+    #[test]
+    fn history_like_tjex() {
+        let mut e = Editor::default();
+        e.set(".a");
+        e.set(".a.b");
+        typ(&mut e, " | x");
+        // ESC first records the typing, then goes back.
+        e.key(Panel::Table, "ESC", None);
+        assert_eq!(text(&e), ".a.b");
+        e.key(Panel::Table, "ESC", None);
+        assert_eq!(text(&e), ".a");
+        e.jump(3);
+        assert_eq!(text(&e), ".a.b | x");
+        e.jump(0);
+        assert_eq!(text(&e), "");
+        assert_eq!(e.state()["position"], 0);
+    }
+}

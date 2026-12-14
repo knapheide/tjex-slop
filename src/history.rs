@@ -13,6 +13,16 @@ impl<T: PartialEq + Clone> History<T> {
         }
     }
 
+    /// All states, oldest first; see [`History::position`].
+    pub fn entries(&self) -> &[T] {
+        &self.history
+    }
+
+    /// Index of the current state in [`History::entries`].
+    pub fn position(&self) -> usize {
+        self.position
+    }
+
     pub fn current(&self) -> &T {
         &self.history[self.position]
     }

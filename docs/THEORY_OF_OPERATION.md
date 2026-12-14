@@ -453,7 +453,9 @@ run as WebAssembly in a Web Worker. Instead of a `Ui`, it uses the library
 pieces below the application: jaq replaces the jq process (with the same
 prelude), `json_to_table` builds the table, `JsonCellFormatter::draw`
 renders each cell into a one-line `Screen` that is sent to the page as styled
-text, and `rewrite_prompt` turns table actions into filters. The page itself
-(prompt, undo history, cursor memory per filter, the virtualized grid) is
-JavaScript. Cancellation works by terminating and restarting the worker. See
+text, and `rewrite_prompt` turns table actions into filters. Key presses are named as
+`keys::key_name` would name them and dispatched through the default
+`KeyBindings` to a `TextEditPanel`, so the prompt edits and undoes exactly as
+in the terminal. The rest of the page (cursor memory per filter, the
+virtualized grid) is JavaScript. Cancellation works by terminating and restarting the worker. See
 [web/README.md](../web/README.md).
