@@ -113,9 +113,10 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
     <div class="row">
       <button class="btn" id="open">Open files…</button>
       <button class="btn" id="paste">Paste JSON…</button>
+      <button class="btn" id="share" title="Copy a link that opens this page with the current filter and input">Share link</button>
     </div>
     <label class="check"><input type="checkbox" id="slurp"> Slurp: read all values into one array</label>
-    <p class="note">Or drop files anywhere on the page. Several files are slurped into one array. Nothing leaves your browser.</p>
+    <p class="note">Or drop files anywhere on the page. Several files are slurped into one array. Nothing leaves your browser: a share link carries the filter and the input in its <code>#</code> part, which browsers don't send to the server.</p>
     <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
 
     <h2>Hotkeys</h2>
@@ -853,13 +854,93 @@ async function setInput(files, name) {
   S.rawOffsets.clear();
   $("stage").replaceChildren();
   $("inner").style.cssText = "";
-  if (res.error) { $("inputinfo").textContent = fmtSize(size); setStatus(res.error); return; }
+  if (res.error) { $("inputinfo").textContent = fmtSize(size); setStatus(res.error); return false; }
   const n = res.ok.inputs;
   $("inputinfo").textContent = `${fmtSize(size)} · ${n} value${n === 1 ? "" : "s"}`;
   S.editor = await Editor.create(S.module); // a fresh prompt and history
   S.prompt = null;
   applyState(S.editor.call({ op: "prompt_state" })); // runs "."
   S.toTableAfterRun = !promptFocused();
+  return true;
+}
+
+// ---------------------------------------------------------------- share links
+//
+// A share link carries the filter, the input files and the slurp setting in
+// the URL's fragment, as gzip-compressed JSON in base64url:
+// "#share=<data>". Browsers don't send the fragment to the server.
+
+const SHARE_PREFIX = "#share=";
+
+async function gzipBytes(bytes, compress) {
+  const stream = new Blob([bytes]).stream().pipeThrough(compress ? new CompressionStream("gzip") : new DecompressionStream("gzip"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+function toBase64Url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function fromBase64Url(text) {
+  const b64 = text.replace(/-/g, "+").replace(/_/g, "/");
+  return Uint8Array.from(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)), (c) => c.charCodeAt(0));
+}
+
+async function encodeShare(state) {
+  return toBase64Url(await gzipBytes(new TextEncoder().encode(JSON.stringify(state)), true));
+}
+
+async function decodeShare(data) {
+  const state = JSON.parse(new TextDecoder().decode(await gzipBytes(fromBase64Url(data), false)));
+  if (state.v !== 1 || typeof state.filter !== "string" || !Array.isArray(state.files) || !state.files.length
+      || !state.files.every((f) => typeof f.name === "string" && typeof f.text === "string")) {
+    throw new Error("unknown format");
+  }
+  return state;
+}
+
+/** Put a link to the current filter and input into the clipboard and the address bar. */
+async function share() {
+  if (!S.files || !S.prompt) return;
+  const state = {
+    v: 1,
+    filter: S.prompt.text,
+    name: $("inputname").textContent,
+    slurp: $("slurp").checked,
+    files: S.files.map((f) => ({ name: f.name, text: f.text })),
+  };
+  const url = location.href.split("#")[0] + SHARE_PREFIX + (await encodeShare(state));
+  history.replaceState(null, "", url);
+  const size = `The link has ${url.length.toLocaleString("en")} characters`;
+  const long = url.length > 64 * 1024 ? "; some apps cut long links, but the address bar holds it too" : "";
+  try {
+    await navigator.clipboard.writeText(url);
+    setStatus(`Copied a link to this filter and input. ${size}${long}.`);
+  } catch {
+    setStatus(`The browser refused access to the clipboard; the link is in the address bar. ${size}.`);
+  }
+}
+
+/**
+ * Open the filter and input of a share link in the URL, if there is one.
+ * Returns true if it did, an error message if the link is broken, or false.
+ */
+async function openShared() {
+  if (!location.hash.startsWith(SHARE_PREFIX)) return false;
+  let state;
+  try {
+    state = await decodeShare(location.hash.slice(SHARE_PREFIX.length));
+  } catch (e) {
+    return "Could not read the shared link: it is damaged or cut off.";
+  }
+  $("slurp").checked = !!state.slurp;
+  S.files = state.files.map((f) => ({ name: f.name, text: f.text }));
+  const name = typeof state.name === "string" && state.name ? state.name
+    : S.files.length === 1 ? S.files[0].name : `${S.files.length} files`;
+  if (await setInput(S.files, name) && state.filter !== S.prompt.text) setPrompt(state.filter);
+  return true;
 }
 
 async function openFiles(list) {
@@ -1036,6 +1117,12 @@ function wire() {
   $("open").onclick = () => $("file").click();
   $("file").onchange = (e) => { openFiles(e.target.files); e.target.value = ""; };
   $("slurp").onchange = () => { if (S.files) setInput(S.files, $("inputname").textContent); };
+  $("share").onclick = share;
+  window.addEventListener("hashchange", async () => {
+    if (!S.editor) return;
+    const res = await openShared();
+    if (typeof res === "string") setStatus(res);
+  });
   $("paste").onclick = () => { $("pastetext").value = ""; $("pastedlg").showModal(); };
   $("pastedlg").addEventListener("close", () => {
     if ($("pastedlg").returnValue === "ok" && $("pastetext").value.trim()) {
@@ -1067,8 +1154,11 @@ function wire() {
     return;
   }
   renderHotkeys();
+  const shared = await openShared();
+  if (shared === true) return;
   S.files = [{ name: "sample.json", text: $("sample").textContent }];
   await setInput(S.files, "sample.json");
+  if (shared) $("inputinfo").textContent = shared + " Showing the sample instead.";
 })();
 </script>
 </body>

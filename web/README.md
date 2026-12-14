@@ -41,6 +41,14 @@ The page starts with a small sample. Load your own data with **Open files…**,
 into one array, as in the terminal version; **Slurp** does the same for all
 values of a single file.
 
+**Share link** copies a link to the page with the current filter and input
+(and puts it in the address bar). The filter, the files and the slurp setting
+travel gzip-compressed in the link's fragment (`#share=…`), which browsers
+don't send to the server, so the data still stays out of any server's reach.
+Opening the link, or pasting it into a tab that has the page open, restores
+them. Links to big inputs get long: browsers take them, but chat apps and
+mail clients may cut them off.
+
 The keys are the terminal version's, and are handled by the same code: key
 presses get the names the terminal gives them (`C-k`, `M-f`, `kLFT5`, …) and
 go through tjex's own key bindings and its prompt editor, with the emacs
