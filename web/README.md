@@ -51,6 +51,8 @@ Differences to the terminal version:
   does not bind type what the keyboard layout produces (e.g. `Option+5` for
   `[` on a German Mac); bound ones such as `Option+f` act as `M-f`.
 * There is no config file, so the default key bindings apply.
+* There is no raw view (`Tab` in the terminal); the inspector shows the
+  selected value as JSON, and `M-w` copies the whole output.
 
 ## How it works
 
