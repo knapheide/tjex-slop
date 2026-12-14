@@ -552,8 +552,11 @@ function keyName(e) {
   else if (e.key === "Escape") return { name: alt ? "M-ESC" : "ESC" };
   else if (/^F\d\d?$/.test(e.key)) return { name: `KEY_F(${e.key.slice(1)})` };
   else if ([...e.key].length === 1) {
+    // Like a terminal, use what the layout produces (C-_ is Ctrl+Shift+- on
+    // a German keyboard). Only where Alt makes it a symbol (Option+f is ƒ
+    // on a Mac) use the key's US character, so Option+f is still M-f.
     let c = e.key;
-    if (alt || ctrl) c = physicalChar(e) ?? c;
+    if ((alt || ctrl) && !/^[\x20-\x7e]$/.test(c)) c = physicalChar(e) ?? c;
     name = ctrl ? controlChar(c) : c;
     special = false;
   } else return null; // modifiers, dead keys, IME
