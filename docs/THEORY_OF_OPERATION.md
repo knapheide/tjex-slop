@@ -116,7 +116,8 @@ Feeding via stdin rather than file arguments is what keeps this behaviour
 consistent across jq, jaq and gojq.
 
 The prelude (`builtins.jq`) defines `expand($key)`, used by the table's
-expand actions. Because it is textually prepended, it works with any jq
+expand actions, and `transp`, used by `transpose_data` (`T`) to swap the
+data's rows and columns. Because it is textually prepended, it works with any jq
 implementation without module support.
 
 jq's stdout is parsed as **a single JSON value**. If a filter produces
@@ -284,6 +285,7 @@ handled locally by `TablePanel::do_action`. All others are handled in
 | `delete_row` (`K`) / `delete_col` (`k`) | `… \| del(.key)` / `… \| map_values(del(.key))` |
 | `select_col` (`m`) | `… \| map_values(.key)` |
 | `sort_by_col` (`s`) | `… \| sort_by(.key)` (or `sort` on the value column); arrays only |
+| `transpose_data` (`T`) | `… \| transp`: `.[r][c]` becomes `.[c][r]`, unlike `t`, which only changes the display |
 
 Selector construction:
 
@@ -309,7 +311,8 @@ over to the filter they create. When a new table arrives, the outgoing
 state is stored under the old command, and the incoming command's saved
 state, if any, is restored. Additionally, transformation actions pre-seed
 the state for the new prompt (e.g. `select_col` keeps the row, `sort_by_col`
-keeps the column). The effect: entering a cell and pressing `ESC` returns
+keeps the column, `transpose_data` moves the cursor from data cell (r, c)
+to (c, r) so it stays on the same value). The effect: entering a cell and pressing `ESC` returns
 the cursor to exactly where you were.
 
 ## 8. The raw view (`raw_view.rs`)
