@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use tjex::app::{GlobalAction, default_bindings_info, global_bindings};
 use tjex::bindings::KeyBindings;
 use tjex::keys::reverse_alias;
+use tjex::raw_view::{RawViewAction, raw_view_bindings};
 use tjex::table_panel::{TableAction, table_bindings};
 use tjex::text_panel::{PromptAction, TextEditPanel, prompt_bindings};
 
@@ -19,12 +20,14 @@ use tjex::text_panel::{PromptAction, TextEditPanel, prompt_bindings};
 pub enum Panel {
     Prompt,
     Table,
+    RawView,
 }
 
 pub struct Editor {
     prompt: TextEditPanel,
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
+    raw_view_bindings: KeyBindings<RawViewAction>,
     global_bindings: KeyBindings<GlobalAction>,
 }
 
@@ -34,6 +37,7 @@ impl Default for Editor {
             prompt: TextEditPanel::new(""),
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
+            raw_view_bindings: raw_view_bindings(),
             global_bindings: global_bindings(),
         }
     }
@@ -61,6 +65,10 @@ impl Editor {
         match panel {
             Panel::Table => match self.table_bindings.get(key) {
                 Some(action) => response = table(action),
+                None => response = self.global(self.global_bindings.get(key)),
+            },
+            Panel::RawView => match self.raw_view_bindings.get(key) {
+                Some(action) => response = raw_view(action),
                 None => response = self.global(self.global_bindings.get(key)),
             },
             Panel::Prompt => match self.prompt_bindings.get(key) {
@@ -103,6 +111,9 @@ impl Editor {
                 None => json!({ "unhandled": true }),
             },
             "table" => find(&self.table_bindings, name).map_or(json!({ "unhandled": true }), table),
+            "raw_view" => {
+                (find(&self.raw_view_bindings, name)).map_or(json!({ "unhandled": true }), raw_view)
+            }
             _ => json!({ "unhandled": true }),
         };
         response["state"] = self.state();
@@ -162,12 +173,16 @@ fn table(action: TableAction) -> Value {
     json!({ "table": format!("{action:?}") })
 }
 
+fn raw_view(action: RawViewAction) -> Value {
+    json!({ "raw_view": format!("{action:?}") })
+}
+
 /// The default key bindings, as in the README's hotkey tables: per panel,
 /// each function with its keys (by their readable names, e.g. `C-k`).
 pub fn hotkeys() -> Value {
     let panels: Vec<Value> = default_bindings_info()
         .into_iter()
-        .filter(|(panel, _)| ["global", "prompt", "table"].contains(panel))
+        .filter(|(panel, _)| ["global", "prompt", "table", "raw_view"].contains(panel))
         .map(|(panel, functions)| {
             let functions: Vec<Value> = functions
                 .iter()
@@ -227,6 +242,8 @@ mod tests {
         assert_eq!(e.key(Panel::Prompt, "\n", None)["global"], "Reload");
         assert_eq!(e.key(Panel::Prompt, "M-o", None)["global"], "ToggleActive");
         assert_eq!(e.key(Panel::Prompt, "KEY_F(5)", None)["unhandled"], true);
+        assert_eq!(e.key(Panel::RawView, "M->", None)["raw_view"], "LastLine");
+        assert_eq!(e.key(Panel::RawView, "\t", None)["global"], "ToggleRawView");
         // An unbound Alt combination types what the layout produces.
         e.key(Panel::Prompt, "M-5", Some("["));
         assert_eq!(text(&e), "[");
@@ -258,7 +275,7 @@ mod tests {
             .iter()
             .map(|p| p["panel"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["global", "prompt", "table"]);
+        assert_eq!(names, ["global", "prompt", "table", "raw_view"]);
         let kill = h[1]["functions"]
             .as_array()
             .unwrap()
@@ -280,5 +297,6 @@ mod tests {
         assert_eq!(e.call("table", "enter_cell")["table"], "EnterCell");
         assert_eq!(e.call("global", "reload")["global"], "Reload");
         assert_eq!(e.call("table", "nope")["unhandled"], true);
+        assert_eq!(e.call("raw_view", "last_line")["raw_view"], "LastLine");
     }
 }

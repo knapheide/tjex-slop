@@ -14,12 +14,14 @@ mod editor;
 mod jaq;
 
 use std::cell::RefCell;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tjex::jq::{append_selector, keys_to_selector};
 use tjex::json_table::{IntFormat, Table, TableCell, TableKey, json_to_table};
 use tjex::point::Point;
+use tjex::raw_view::RawDoc;
 use tjex::screen::{A_BOLD, A_NORMAL, Attr, Region, Screen};
 use tjex::table_actions::{KeepCursor, rewrite_prompt};
 use tjex::table_panel::{TableAction, outer_keys_arrow};
@@ -95,7 +97,12 @@ pub enum Request {
     },
     /// The whole current output as pretty-printed JSON.
     Output,
-    /// A key press, by its curses-style name, in the prompt or the table
+    /// Lines `start..start + count` of the raw view of the latest output.
+    RawLines { start: usize, count: usize },
+    /// The raw view's content as text, for copying.
+    RawText,
+    /// A key press, by its curses-style name, in the prompt, the table or
+    /// the raw view
     /// (see [`editor::Editor::key`]).
     Key {
         panel: editor::Panel,
@@ -185,7 +192,10 @@ fn style(attr: Attr) -> u8 {
 struct Session {
     editor: editor::Editor,
     inputs: Vec<jaq_json::Val>,
-    value: Option<Value>,
+    /// The output shown as a table.
+    data: Option<Arc<RawDoc>>,
+    /// The latest output, for the raw view: `data`, or a later `null`.
+    doc: Option<Arc<RawDoc>>,
     /// The current output as a table, untransposed and in decimal.
     table: Option<Table>,
     /// `table` as shown for a view.
@@ -200,7 +210,8 @@ impl Session {
         match request {
             Request::Load { files, slurp } => {
                 self.inputs = jaq::parse_inputs(&files, slurp)?;
-                self.value = None;
+                self.data = None;
+                self.doc = None;
                 self.table = None;
                 self.shown = None;
                 Ok(json!({ "inputs": self.inputs.len() }))
@@ -234,7 +245,7 @@ impl Session {
                 col,
             } => {
                 let (row, col) = self.data_keys(view, row, col)?;
-                let value = self.value.as_ref().ok_or("no output")?;
+                let value = self.data.as_ref().ok_or("no output")?.value();
                 let cell = index(index(Some(value), &row), &col);
                 Ok(json!({
                     "path": append_selector(&prompt, &keys_to_selector(&[&row, &col])),
@@ -250,8 +261,23 @@ impl Session {
             Request::Hotkeys => Ok(editor::hotkeys()),
             Request::Call { panel, name } => Ok(self.editor.call(&panel, &name)),
             Request::Output => {
-                let value = self.value.as_ref().ok_or("no output")?;
+                let value = self.data.as_ref().ok_or("no output")?.value();
                 Ok(json!({ "json": pretty(value) }))
+            }
+            Request::RawLines { start, count } => {
+                let doc = self.doc.as_ref().ok_or("no output")?;
+                let lines: Vec<Vec<Span>> = (doc.lines(start, count).into_iter())
+                    .map(|line| {
+                        (line.into_iter())
+                            .map(|(text, attr)| Span(text, style(attr)))
+                            .collect()
+                    })
+                    .collect();
+                Ok(json!({ "start": start, "len": doc.len(), "lines": lines }))
+            }
+            Request::RawText => {
+                let doc = self.doc.as_ref().ok_or("no output")?;
+                Ok(json!({ "text": doc.text() }))
             }
         }
     }
@@ -270,13 +296,19 @@ impl Session {
         };
         if value.is_null() {
             // Like the terminal version: say so, and keep the previous table.
-            return Ok(json!({ "message": "null" }));
+            let doc = Arc::new(RawDoc::new(value));
+            let len = doc.len();
+            self.doc = Some(doc);
+            return Ok(json!({ "message": "null", "doc": len }));
         }
         self.shown = None;
         self.table = Some(json_to_table(&value, FLOAT_PRECISION));
-        self.value = Some(value);
+        let doc = Arc::new(RawDoc::new(value));
+        let len = doc.len();
+        self.data = Some(doc.clone());
+        self.doc = Some(doc);
         let layout = self.layout(view)?;
-        Ok(json!({ "message": "", "table": layout }))
+        Ok(json!({ "message": "", "table": layout, "doc": len }))
     }
 
     /// The current table as shown in `view`.
@@ -564,5 +596,24 @@ mod tests {
         ok(json!({"op":"run","filter":"","view":v}));
         let rows = ok(json!({"op":"rows","view":v,"start":0,"count":2}));
         assert_eq!(text(&rows["rows"][1]["cells"][0]).trim(), "0xff");
+    }
+
+    #[test]
+    fn raw_view() {
+        ok(json!({"op":"load","files":[r#"{"a":[1,"x"],"b":null}"#]}));
+        let run = ok(json!({"op":"run","filter":"","view":view()}));
+        assert_eq!(run["doc"], 7);
+        let raw = ok(json!({"op":"raw_lines","start":1,"count":3}));
+        let lines: Vec<String> = raw["lines"].as_array().unwrap().iter().map(text).collect();
+        assert_eq!(lines, [r#"  "a": ["#, "    1,", r#"    "x""#]);
+        // null keeps the table, but the raw view shows it.
+        let run = ok(json!({"op":"run","filter":".b","view":view()}));
+        assert_eq!((&run["message"], &run["doc"]), (&json!("null"), &json!(1)));
+        assert_eq!(ok(json!({"op":"raw_text"}))["text"], "null");
+        let cell = ok(json!({"op":"cell","prompt":"","view":view(),"row":0,"col":1}));
+        assert_eq!(cell["type"], "number");
+        // A string is shown as plain text.
+        ok(json!({"op":"run","filter":".a[1] + \"\\nyz\"","view":view()}));
+        assert_eq!(ok(json!({"op":"raw_text"}))["text"], "x\nyz");
     }
 }

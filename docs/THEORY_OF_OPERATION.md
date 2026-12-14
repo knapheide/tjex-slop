@@ -46,7 +46,7 @@ shape the whole design:
 | `bindings.rs` | Generic `KeyBindings<A>`: key name → named function → action enum. |
 | `config.rs` | `config.toml` loading, generating the commented example config, clipboard copy, README hotkey tables. |
 | `tempfiles.rs`, `log.rs`, `error.rs`, `point.rs` | Small utilities. |
-| `web/` | A separate crate: the core and jaq compiled to WebAssembly, and a self-contained HTML page (§14). |
+| `web/` | A separate crate: the core and jaq compiled to WebAssembly, and a self-contained HTML page (§15). |
 
 The terminal application (`main.rs`, `keys::key_name`, `tempfiles.rs`, and
 the `clap`, `crossterm` and `tempfile` dependencies) is behind the default
@@ -484,16 +484,17 @@ CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and
 * `sort_by_col` only works on arrays; `expand`/`delete` need a concrete key
   and refuse the `Undefined` row/column.
 
-## 14. The web frontend (`web/`)
+## 15. The web frontend (`web/`)
 
 `web/` builds one self-contained HTML file in which the tjex core and jaq
 run as WebAssembly in a Web Worker. Instead of a `Ui`, it uses the library
 pieces below the application: jaq replaces the jq process (with the same
 prelude), `json_to_table` builds the table, `JsonCellFormatter::draw`
 renders each cell into a one-line `Screen` that is sent to the page as styled
-text, and `rewrite_prompt` turns table actions into filters. Key presses are named as
+text, `RawDoc` gives the raw view's lines on demand, and `rewrite_prompt`
+turns table actions into filters. Key presses are named as
 `keys::key_name` would name them and dispatched through the default
 `KeyBindings` to a `TextEditPanel`, so the prompt edits and undoes exactly as
-in the terminal. The rest of the page (cursor memory per filter, the
-virtualized grid) is JavaScript. Cancellation works by terminating and restarting the worker. See
+in the terminal. The rest of the page (cursor and scroll memory per
+filter, the virtualized grid and raw view) is JavaScript. Cancellation works by terminating and restarting the worker. See
 [web/README.md](../web/README.md).

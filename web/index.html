@@ -18,7 +18,11 @@ button, input { font: inherit; color: inherit; }
 
 /* The terminal: table, status details, prompt, status line. */
 #term { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 12px 16px; }
-#grid { flex: 1 1 auto; min-height: 0; overflow: auto; outline: none; position: relative; }
+#main { flex: 1 1 auto; min-height: 0; position: relative; display: flex; }
+#grid { flex: 1 1 auto; min-width: 0; overflow: auto; outline: none; position: relative; }
+#raw { position: absolute; inset: 0; background: var(--bg); overflow: hidden; outline: none; }
+#raw[hidden] { display: none; }
+.rline { height: 20px; white-space: pre; }
 #inner { position: relative; }
 #stage { position: sticky; top: 0; left: 0; overflow: hidden; }
 .cell { position: absolute; white-space: pre; overflow: hidden; height: 20px; }
@@ -35,7 +39,9 @@ button, input { font: inherit; color: inherit; }
 #ptext { flex: 1 1 auto; min-width: 0; white-space: pre; overflow: hidden; }
 #prompt.focus #pcur { background: var(--fg); color: var(--bg); }
 #pin { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; }
-#status { white-space: pre; overflow: hidden; text-overflow: ellipsis; height: 20px; }
+#statusline { display: flex; height: 20px; }
+#status { flex: 1 1 auto; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#pos { flex: none; white-space: pre; opacity: .55; }
 
 /* The sidebar: input and hotkeys. */
 #side { flex: none; width: var(--side-w, 340px); position: relative; background: var(--side); border-left: 1px solid var(--line); display: flex; font-size: 13px; line-height: 18px; }
@@ -55,7 +61,7 @@ h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
 .btn { height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--line2); background: var(--bg); cursor: pointer; }
 .btn:hover { border-color: #4a5260; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-#grid:focus-visible { outline: none; }
+#grid:focus-visible, #raw:focus-visible { outline: none; }
 .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
 .note { color: var(--dim); margin: 8px 0 0; }
 #inputname { font-weight: 600; word-break: break-all; }
@@ -80,7 +86,10 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
 </head>
 <body>
 <main id="term">
-  <div id="grid" tabindex="0" role="grid" aria-label="Table"><div id="inner"><div id="stage"></div></div></div>
+  <div id="main">
+    <div id="grid" tabindex="0" role="grid" aria-label="Table"><div id="inner"><div id="stage"></div></div></div>
+    <div id="raw" tabindex="0" role="document" aria-label="Raw output" hidden><div id="rawlines"></div></div>
+  </div>
   <div id="detail" aria-live="polite"></div>
   <div id="promptline">
     <span aria-hidden="true">&gt; </span>
@@ -89,7 +98,7 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
       <div id="ptext" aria-hidden="true"><span id="ppre"></span><span id="pcur"></span><span id="ppost"></span></div>
     </div>
   </div>
-  <div id="status" role="status"></div>
+  <div id="statusline"><div id="status" role="status"></div><div id="pos"></div></div>
 </main>
 
 <aside id="side" aria-label="Sidebar">
@@ -257,7 +266,12 @@ const S = {
   cursor: { r: 0, c: 0 },      // on screen
   memory: new Map(),           // filter -> {r, c, transposed} in data coordinates (like table_cursor_history)
   running: null, queued: null, lastRunOk: false,
-  panel: "prompt",             // the panel that had the focus last
+  panel: "prompt",             // the panel that had the focus last: prompt, table or raw_view
+  // The raw view of the latest output (like RawViewPanel): its filter, number
+  // of lines, scroll offset (lines, characters) and the lines fetched so far.
+  raw: { filter: null, len: 0, y: 0, x: 0, lines: new Map(), requested: new Set(), gen: 0 },
+  rawActive: false, rawReturn: "table", rawAfterRun: false, lastRunDoc: false,
+  rawOffsets: new Map(),       // filter -> {y, x} (like raw_view_history)
 };
 const view = () => ({ int_format: S.intFormat, transposed: S.transposed, max_cell_width: S.fullWidth ? null : S.width });
 const toData = (p, t = S.transposed) => (t ? { r: p.c, c: p.r } : { r: p.r, c: p.c });
@@ -287,11 +301,12 @@ function setStatus(msg) {
 /** Run the prompt's filter, coalescing: only the newest filter is run next. */
 function schedule(force) {
   const filter = S.prompt.text;
-  if (!force && filter === S.current && !S.running) {
+  if (!force && filter === S.current && S.raw.filter === S.current && !S.running) {
     // Back to the filter whose table is shown (e.g. after deleting what was
     // typed): no need to run it again, but drop the other filter's error.
     S.queued = null;
     S.lastRunOk = true;
+    S.lastRunDoc = true;
     setStatus("");
     return;
   }
@@ -311,7 +326,8 @@ async function pump() {
   // A restarted engine has lost the shown table: rebuild it first, so the
   // table keeps working even if the new filter fails.
   if (S.current !== null && S.tableEngine !== undefined && S.tableEngine !== S.engine.generation) {
-    S.engine.post({ op: "run", filter: S.current, view: view() });
+    const current = S.current;
+    S.engine.post({ op: "run", filter: current, view: view() }).then((r) => { if (r.ok && r.ok.doc !== undefined) newDoc(current, r.ok.doc); });
     S.tableEngine = S.engine.generation;
   }
   const mem = S.memory.get(filter);
@@ -324,11 +340,14 @@ async function pump() {
   S.running = null;
   if (S.queued) { pump(); return; } // outdated already
   if (res.cancelled) return;
-  const toTable = S.toTableAfterRun;
-  S.toTableAfterRun = false;
+  const toTable = S.toTableAfterRun, toRaw = S.rawAfterRun;
+  S.toTableAfterRun = S.rawAfterRun = false;
   S.lastRunOk = !!(res.ok && res.ok.table);
+  S.lastRunDoc = !!(res.ok && res.ok.doc !== undefined);
   if (res.error) { setStatus(res.error); return; }
   setStatus(res.ok.message);
+  newDoc(filter, res.ok.doc);
+  if (toRaw) showRaw();
   if (!res.ok.table) return;
   // A new table: remember where we were, restore where we were for the new filter.
   if (S.current !== null) S.memory.set(S.current, { ...toData(S.cursor), transposed: S.transposed });
@@ -338,7 +357,7 @@ async function pump() {
   S.cursor = mem ? (v.transposed ? { r: mem.c, c: mem.r } : { r: mem.r, c: mem.c }) : { r: 0, c: 0 };
   setTable(res.ok.table);
   scrollToCursor();
-  if (toTable) focusTable();
+  if (toTable && !S.rawActive) focusTable();
 }
 
 function setTable(t) {
@@ -510,6 +529,108 @@ function moveCursor(dr, dc, abs) {
   scrollToCursor();
 }
 
+// ---------------------------------------------------------------- the raw view
+
+/** The latest output changed: show it, scrolled to where it was for this filter. */
+function newDoc(filter, len) {
+  const R = S.raw;
+  if (R.filter !== null) S.rawOffsets.set(R.filter, { y: R.y, x: R.x });
+  const o = S.rawOffsets.get(filter) ?? { y: 0, x: 0 };
+  Object.assign(R, { filter, len, y: o.y, x: o.x });
+  R.lines.clear();
+  R.requested.clear();
+  R.gen++;
+  clampRaw();
+  if (S.rawActive) drawRaw();
+}
+
+function rawHeight() { return Math.max(1, Math.floor($("raw").clientHeight / RH)); }
+function rawWidth() { return Math.max(1, Math.floor($("raw").clientWidth / CW)); }
+const lineWidth = (line) => line.reduce((n, [t]) => n + [...t].length, 0);
+
+/** Keep the offset in range. Like the terminal, only `right` limits x. */
+function clampRaw() {
+  const R = S.raw;
+  R.y = Math.max(0, Math.min(R.y, R.len - rawHeight()));
+  R.x = Math.max(0, R.x);
+}
+
+function drawRaw() {
+  const R = S.raw, h = rawHeight();
+  clampRaw();
+  const end = Math.min(R.len, R.y + h);
+  for (let c = Math.floor(R.y / CHUNK); c * CHUNK < end; c++) {
+    if (R.requested.has(c)) continue;
+    R.requested.add(c);
+    const gen = R.gen;
+    S.engine.post({ op: "raw_lines", start: c * CHUNK, count: CHUNK }).then((res) => {
+      if (gen !== R.gen || !res.ok) return;
+      res.ok.lines.forEach((line, k) => R.lines.set(res.ok.start + k, line));
+      if (S.rawActive) drawRaw();
+    });
+  }
+  const frag = document.createDocumentFragment();
+  for (let i = R.y; i < end; i++) {
+    const d = document.createElement("div");
+    d.className = "rline";
+    const line = R.lines.get(i);
+    if (line) spans(d, line);
+    frag.appendChild(d);
+  }
+  $("rawlines").replaceChildren(frag);
+  $("rawlines").style.transform = `translateX(${-R.x * CW}px)`;
+  $("pos").textContent = ` ${Math.min(R.y + 1, R.len)}-${end}/${R.len}`;
+}
+
+/** Raw view functions, by their names in tjex (RawViewAction). */
+function doRaw(name) {
+  const R = S.raw, page = rawHeight(), step = 8;
+  const f = {
+    Up: () => R.y--, Down: () => R.y++, Left: () => (R.x -= step),
+    Right: () => {
+      // Not past the end of the widest visible line.
+      let widest = 0;
+      for (let i = R.y; i < R.y + page; i++) if (R.lines.has(i)) widest = Math.max(widest, lineWidth(R.lines.get(i)));
+      const max = Math.max(0, widest - rawWidth());
+      if (R.x < max) R.x = Math.min(R.x + step, max);
+    },
+    FirstLine: () => (R.y = 0), LastLine: () => (R.y = R.len),
+    NextPage: () => (R.y += page), PrevPage: () => (R.y -= page), FirstCol: () => (R.x = 0),
+    CopyContent: async () => { const res = await S.engine.post({ op: "raw_text" }); if (res.ok) copy(res.ok.text); },
+  }[name];
+  if (f) f();
+  drawRaw();
+}
+
+/** Show the raw view in place of the table, coming from the focused panel. */
+function showRaw() {
+  if (S.raw.filter === null) return;
+  if (!S.rawActive) S.rawReturn = S.panel === "table" ? "table" : "prompt";
+  S.rawActive = true;
+  $("raw").hidden = false;
+  $("raw").focus();
+  drawRaw();
+}
+
+function hideRaw(focus = true) {
+  if (!S.rawActive) return;
+  S.rawActive = false;
+  $("raw").hidden = true;
+  $("pos").textContent = "";
+  if (focus) { if (S.rawReturn === "table" && S.table) focusTable(); else focusPrompt(); }
+  if (S.table) { sizeStage(); draw(); }
+}
+
+/** Like tjex's toggle_raw_view: from the prompt, it waits for the filter and needs an output. */
+function toggleRaw() {
+  if (S.rawActive) return hideRaw();
+  if (promptFocused()) {
+    if (S.running || S.queued) { S.rawAfterRun = true; return; }
+    if (!S.lastRunDoc) return;
+  }
+  showRaw();
+}
+
 // ---------------------------------------------------------------- the prompt editor
 
 // Key names, as tjex::keys::key_name gives them in the terminal
@@ -597,6 +718,7 @@ function handle(res) {
   if (res.state) applyState(res.state);
   if (res.copy !== undefined) copy(res.copy);
   if (res.table) doTable(res.table);
+  if (res.raw_view) doRaw(res.raw_view);
   if (res.global) doGlobal(res.global);
 }
 
@@ -663,11 +785,15 @@ function toggleTranspose() {
 function setIntFormat(f) { S.intFormat = S.intFormat === f ? "decimal" : f; relayout(); }
 
 /** Functions the terminal has but the browser can't do: not listed. */
-const TERMINAL_ONLY = new Set(["quit", "add_to_history", "toggle_raw_view"]);
+const TERMINAL_ONLY = new Set(["quit", "add_to_history"]);
 
 /** Global functions other than undo/redo (which the editor does itself). */
 function doGlobal(name) {
-  if (name === "ToggleActive") toggleActive();
+  if (name === "ToggleActive") {
+    // Like tjex: from the raw view, first back to where it was opened from.
+    if (S.rawActive) hideRaw();
+    toggleActive();
+  } else if (name === "ToggleRawView") toggleRaw();
   else if (name === "Reload") schedule(true);
 }
 
@@ -683,7 +809,7 @@ function toggleActive() {
 
 // Keys in the prompt: everything goes to tjex's editor, except what the
 // browser must keep (focus navigation, Cmd shortcuts, native copy/paste).
-const BROWSER_KEYS = new Set(["\t", "KEY_BTAB", "\x16", "\x03", "\x18"]); // Tab, C-v, C-c, C-x
+const BROWSER_KEYS = new Set(["KEY_BTAB", "\x16", "\x03", "\x18"]); // Shift+Tab, C-v, C-c, C-x
 function promptKeydown(e) {
   if (e.isComposing || e.metaKey) return;
   const k = keyName(e);
@@ -698,10 +824,12 @@ function promptKeydown(e) {
 function tableKeydown(e) {
   if ($("pastedlg").open || promptFocused() || e.metaKey) return;
   const t = document.activeElement;
-  if (t && t !== $("grid") && t !== document.body) return; // the sidebar's controls
+  if (t && t !== $("grid") && t !== $("raw") && t !== document.body) return; // the sidebar's controls
   const k = keyName(e);
   if (!k || BROWSER_KEYS.has(k.name)) return;
-  const res = S.editor.call({ op: "key", panel: "table", key: k.name });
+  const panel = S.rawActive ? "raw_view" : "table";
+  if (panel === "table" && !S.table && k.name === "\t") return;
+  const res = S.editor.call({ op: "key", panel, key: k.name });
   if (res.unhandled) return;
   e.preventDefault();
   handle(res);
@@ -719,6 +847,10 @@ async function setInput(files, name) {
   S.queued = null;
   const res = await S.engine.load(texts, $("slurp").checked, !!S.running);
   S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear();
+  hideRaw(false);
+  Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0 });
+  S.raw.gen++;
+  S.rawOffsets.clear();
   $("stage").replaceChildren();
   $("inner").style.cssText = "";
   if (res.error) { $("inputinfo").textContent = fmtSize(size); setStatus(res.error); return; }
@@ -744,7 +876,7 @@ const KEY_SYMBOLS = {
 const fmtKey = (k) => { const m = /^(M-)?([\s\S]*)$/.exec(k); return (m[1] || "") + (KEY_SYMBOLS[m[2]] ?? m[2]); };
 
 function renderHotkeys() {
-  const titles = { global: "Global", prompt: "In Prompt", table: "In Table" };
+  const titles = { global: "Global", prompt: "In Prompt", table: "In Table", raw_view: "In Raw View" };
   const table = document.createElement("table");
   table.className = "keys";
   for (const { panel, functions } of S.editor.call({ op: "hotkeys" })) {
@@ -782,8 +914,15 @@ function renderHotkeys() {
 /** Run a function from the hotkey list, as if its key had been pressed in its panel. */
 function runFunction(panel, name) {
   const target = panel === "global" ? S.panel : panel;
-  if (target === "table" && !S.table) return;
-  if (target === "table") focusTable(); else focusPrompt();
+  if (target === "raw_view") {
+    if (S.rawActive) $("raw").focus();
+    else if (S.raw.filter !== null && (S.panel !== "prompt" || S.lastRunDoc)) showRaw();
+    else return;
+  } else {
+    if (target === "table" && !S.table) return;
+    hideRaw(false);
+    if (target === "table") focusTable(); else focusPrompt();
+  }
   handle(S.editor.call({ op: "call", panel, name }));
 }
 
@@ -856,6 +995,18 @@ function wire() {
   document.addEventListener("keydown", tableKeydown);
 
   g.addEventListener("focus", () => (S.panel = "table"));
+  const raw = $("raw");
+  raw.addEventListener("focus", () => (S.panel = "raw_view"));
+  new ResizeObserver(() => { if (S.rawActive) drawRaw(); }).observe(raw);
+  raw.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const R = S.raw;
+    const dx = e.shiftKey ? e.deltaY : e.deltaX, dy = e.shiftKey ? 0 : e.deltaY;
+    const unit = e.deltaMode === 1 ? 1 : 1 / RH;
+    R.y += Math.trunc(dy * unit) || Math.sign(dy);
+    R.x = Math.max(0, R.x + (Math.trunc(dx * (e.deltaMode === 1 ? 1 : 1 / CW)) || Math.sign(dx)));
+    drawRaw();
+  }, { passive: false });
   const pin = $("pin");
   pin.addEventListener("focus", () => (S.panel = "prompt"));
   pin.addEventListener("keydown", promptKeydown);

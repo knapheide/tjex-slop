@@ -45,8 +45,9 @@ The keys are the terminal version's, and are handled by the same code: key
 presses get the names the terminal gives them (`C-k`, `M-f`, `kLFT5`, …) and
 go through tjex's own key bindings and its prompt editor, with the emacs
 bindings, kill ring (`C-k`, `M-d`, `C-y`, `M-y`) and undo history (`C-_`,
-`M-_`, `ESC`). `⏎` in the prompt re-runs the filter and `M-o` switches between
-prompt and table, as in the terminal. The mouse works too: click a cell to select it, double-click to
+`M-_`, `ESC`). `⏎` in the prompt re-runs the filter, `M-o` switches between
+prompt and table, and `Tab` shows the output as pretty-printed JSON (the raw
+view), as in the terminal. The mouse works too: click a cell to select it, double-click to
 enter it, and click in the prompt to move its cursor. Clicking a function in
 the sidebar's hotkey list runs it, as if its key had been pressed.
 
@@ -56,15 +57,13 @@ Differences to the terminal version:
   terminal version can be configured to use jaq too).
 * Filters that need the outside world don't work: `input`/`inputs`, `$ENV`,
   `now`, `debug` output, and `M-⏎` (adding to the shell history).
-* A few keys belong to the browser: `Tab` moves the focus, `C-v`, `C-c`
+* A few keys belong to the browser: `Shift+Tab` moves the focus, `C-v`, `C-c`
   and `C-x` (and Cmd shortcuts on macOS) paste, copy and cut, and some
   browsers never pass `C-n`, `C-t` and `C-w` to a page (use the arrow keys or
   `n`/`p` in the table instead of `C-n`/`C-p`). `Alt` combinations that tjex
   does not bind type what the keyboard layout produces (e.g. `Option+5` for
   `[` on a German Mac); bound ones such as `Option+f` act as `M-f`.
 * There is no config file, so the default key bindings apply.
-* There is no raw view (`Tab` in the terminal); `M-w` copies the whole
-  output and `w` the selected cell.
 
 ## How it works
 
