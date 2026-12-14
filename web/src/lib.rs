@@ -99,7 +99,8 @@ pub enum Request {
     Output,
     /// Lines `start..start + count` of the raw view of the latest output.
     RawLines { start: usize, count: usize },
-    /// The raw view's content as text, for copying.
+    /// The raw view's content as text, for copying and saving (`plain`:
+    /// whether it is a string's value rather than JSON).
     RawText,
     /// A key press, by its curses-style name, in the prompt, the table or
     /// the raw view
@@ -277,7 +278,8 @@ impl Session {
             }
             Request::RawText => {
                 let doc = self.doc.as_ref().ok_or("no output")?;
-                Ok(json!({ "text": doc.text() }))
+                let plain = doc.value().is_string();
+                Ok(json!({ "text": doc.text(), "plain": plain }))
             }
         }
     }
@@ -614,6 +616,10 @@ mod tests {
         assert_eq!(cell["type"], "number");
         // A string is shown as plain text.
         ok(json!({"op":"run","filter":".a[1] + \"\\nyz\"","view":view()}));
-        assert_eq!(ok(json!({"op":"raw_text"}))["text"], "x\nyz");
+        let raw = ok(json!({"op":"raw_text"}));
+        assert_eq!(
+            (&raw["text"], &raw["plain"]),
+            (&json!("x\nyz"), &json!(true))
+        );
     }
 }

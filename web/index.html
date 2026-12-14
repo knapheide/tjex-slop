@@ -60,6 +60,8 @@ h2:first-child { margin-top: 0; }
 h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
 .btn { height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--line2); background: var(--bg); cursor: pointer; }
 .btn:hover { border-color: #4a5260; }
+.btn:disabled { opacity: .45; cursor: default; border-color: var(--line2); }
+#outinfo { word-break: break-all; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 #grid:focus-visible, #raw:focus-visible { outline: none; }
 .row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
@@ -116,6 +118,13 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
     </div>
     <label class="check"><input type="checkbox" id="slurp"> Slurp: read all values into one array</label>
     <p class="note">Or drop files anywhere on the page. Several files are slurped into one array. Nothing leaves your browser.</p>
+
+    <h2>Output</h2>
+    <div id="outinfo" class="desc">No output yet.</div>
+    <div class="row">
+      <button class="btn" id="save" disabled>Save output…</button>
+    </div>
+    <p class="note">Saves the output as the raw view shows it: pretty-printed JSON, or the text of a single string.</p>
     <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
 
     <h2>Hotkeys</h2>
@@ -542,6 +551,31 @@ function newDoc(filter, len) {
   R.gen++;
   clampRaw();
   if (S.rawActive) drawRaw();
+  showOutputInfo();
+}
+
+/** The sidebar's output section: which filter's output Save writes. */
+function showOutputInfo() {
+  const R = S.raw;
+  $("save").disabled = R.filter === null;
+  $("outinfo").textContent = R.filter === null ? "No output yet."
+    : `${R.filter.trim() || "."} · ${R.len} line${R.len === 1 ? "" : "s"}`;
+}
+
+/** Download the latest output, named after the input. */
+async function saveOutput() {
+  const res = await S.engine.post({ op: "raw_text" });
+  if (!res.ok) { setStatus(res.error || "Nothing to save."); return; }
+  const base = ($("inputname").textContent || "output").replace(/\.(json|jsonl|ndjson|txt)$/i, "").replace(/[^\w.-]+/g, "_") || "output";
+  const name = `${base}-output.${res.ok.plain ? "txt" : "json"}`;
+  const text = res.ok.plain || res.ok.text.endsWith("\n") ? res.ok.text : res.ok.text + "\n";
+  const url = URL.createObjectURL(new Blob([text], { type: res.ok.plain ? "text/plain" : "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setStatus(`Saved ${name}.`);
 }
 
 function rawHeight() { return Math.max(1, Math.floor($("raw").clientHeight / RH)); }
@@ -851,6 +885,7 @@ async function setInput(files, name) {
   Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0 });
   S.raw.gen++;
   S.rawOffsets.clear();
+  showOutputInfo();
   $("stage").replaceChildren();
   $("inner").style.cssText = "";
   if (res.error) { $("inputinfo").textContent = fmtSize(size); setStatus(res.error); return; }
@@ -1034,6 +1069,8 @@ function wire() {
 
   $("fold").onclick = () => setFolded(!$("side").classList.contains("folded"));
   $("open").onclick = () => $("file").click();
+  $("save").onclick = saveOutput;
+  $("save").onmousedown = (e) => e.preventDefault(); // keep the focus in the prompt or table
   $("file").onchange = (e) => { openFiles(e.target.files); e.target.value = ""; };
   $("slurp").onchange = () => { if (S.files) setInput(S.files, $("inputname").textContent); };
   $("paste").onclick = () => { $("pastetext").value = ""; $("pastedlg").showModal(); };
