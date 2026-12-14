@@ -56,7 +56,7 @@ cargo install --path .
 | Key | Function | Description |
 | --- | --- | --- |
 | `C-g` <br> `C-d` | quit |  |
-| `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table |
+| `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table (or raw view, if open) |
 | `C-_` <br> `ESC` | undo |  |
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |

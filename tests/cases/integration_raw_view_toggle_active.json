@@ -1,0 +1,247 @@
+{
+  "description": "While the raw view is open, M-o switches between it and the prompt instead of returning to the table;\nthe raw view stays visible behind the prompt and follows filter edits.\nTyped text shows which panel is active (the raw view and table ignore it).\nTab in the prompt swaps table and raw view in both directions, keeping the prompt active;\nafterwards M-o toggles with whichever is shown.",
+  "screen_shape": [
+    10,
+    40
+  ],
+  "inputs": [
+    [
+      {
+        "a": {
+          "x": 1
+        },
+        "b": 2
+      }
+    ]
+  ],
+  "commands": [
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓     x                                 ",
+        "a {…} 1                                 ",
+        "b 2                                     ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        ">                                       ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                                       ",
+        "  \"a\": {                                ",
+        "    \"x\": 1                              ",
+        "  },                                    ",
+        "  \"b\": 2                                ",
+        "}                                       ",
+        "                                        ",
+        "                                        ",
+        ">                                       ",
+        "                                   1-6/6"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": ".a"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                                       ",
+        "  \"x\": 1                                ",
+        "}                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a                                    ",
+        "                                   1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": "z"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                                       ",
+        "  \"x\": 1                                ",
+        "}                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a                                    ",
+        "                                   1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": ".x"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "1                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x                                  ",
+        "                                   1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "type",
+      "text": "|."
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "  1                                     ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.                                ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "type",
+      "text": "|."
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "1                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.                              ",
+        "                                   1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": "z"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "1                                       ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.                              ",
+        "                                   1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "type",
+      "text": "z"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "  1                                     ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.                              ",
+        "                                        "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "type",
+      "text": "|."
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "↓                                       ",
+        "  1                                     ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "                                        ",
+        "> .a.x|.|.|.                            ",
+        "                                        "
+      ]
+    }
+  ]
+}
