@@ -12,9 +12,10 @@ use serde_json::Value;
 
 use crate::bindings::KeyBindings;
 use crate::json::{dumps, dumps_str};
+use crate::json_table::TableKey;
 use crate::point::Point;
 use crate::screen::{
-    A_BOLD, A_DIM, A_NORMAL, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair,
+    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair,
 };
 
 const INDENT: usize = 2;
@@ -251,6 +252,54 @@ impl RawDoc {
         out
     }
 
+    /// Keys leading from the root to the value shown on `line`. The first
+    /// and last line of an array or object belong to that array or object.
+    /// Empty for the root, for lines out of range and for a plain string.
+    pub fn path_at(&self, line: usize) -> Vec<TableKey> {
+        let mut path = Vec::new();
+        let Layout::Json(sizes) = &self.layout else {
+            return path;
+        };
+        let mut v = &self.value;
+        let mut index = 0;
+        let mut line = line;
+        loop {
+            if !is_container(v) || is_empty_container(v) {
+                return path;
+            }
+            if line == 0 || line + 1 >= sizes[index].lines {
+                return path;
+            }
+            line -= 1;
+            let mut child_index = index + 1;
+            let mut next = None;
+            for (i, (key, child)) in children(v).enumerate() {
+                let lines = if is_container(child) {
+                    sizes[child_index].lines
+                } else {
+                    1
+                };
+                if line < lines {
+                    next = Some((i, key, child));
+                    break;
+                }
+                line -= lines;
+                if is_container(child) {
+                    child_index += sizes[child_index].containers;
+                }
+            }
+            let Some((i, key, child)) = next else {
+                return path;
+            };
+            path.push(match key {
+                Some(k) => TableKey::Str(k.clone()),
+                None => TableKey::Int(i),
+            });
+            v = child;
+            index = child_index;
+        }
+    }
+
     /// The whole document as text, as shown.
     pub fn text(&self) -> String {
         match &self.value {
@@ -384,6 +433,7 @@ pub enum RawViewAction {
     NextPage,
     PrevPage,
     FirstCol,
+    Enter,
     CopyContent,
 }
 
@@ -410,6 +460,12 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
         FirstCol,
     );
     b.add(
+        &["\n"],
+        "enter",
+        Some("Enter the value under the cursor by appending its selector to jq prompt"),
+        Enter,
+    );
+    b.add(
         &["M-w"],
         "copy_content",
         Some(
@@ -421,12 +477,23 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
     b
 }
 
-/// Scrollable view of a [`RawDoc`].
+/// Scroll offset and cursor of a [`RawViewPanel`], remembered per filter.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RawViewState {
+    pub offset: Point,
+    pub cursor: i32,
+}
+
+/// Scrollable view of a [`RawDoc`], with a line cursor.
 #[derive(Default)]
 pub struct RawViewPanel {
     pub doc: Option<Arc<RawDoc>>,
     /// Scroll offset (lines, characters).
     pub offset: Point,
+    /// The selected line.
+    pub cursor: i32,
+    /// Whether the panel has the focus (and so draws the cursor).
+    pub active: bool,
     region: Region,
 }
 
@@ -440,11 +507,26 @@ impl RawViewPanel {
         self.clamp();
     }
 
-    /// Show a new document, scrolled to `offset`.
-    pub fn update(&mut self, doc: Arc<RawDoc>, offset: Point) {
+    /// Show a new document, with the scroll offset and cursor of `state`.
+    pub fn update(&mut self, doc: Arc<RawDoc>, state: RawViewState) {
         self.doc = Some(doc);
-        self.offset = offset;
+        self.offset = state.offset;
+        self.cursor = state.cursor;
         self.clamp();
+    }
+
+    pub fn state(&self) -> RawViewState {
+        RawViewState {
+            offset: self.offset,
+            cursor: self.cursor,
+        }
+    }
+
+    /// Keys leading to the value under the cursor.
+    pub fn selected_path(&self) -> Vec<TableKey> {
+        self.doc
+            .as_ref()
+            .map_or_else(Vec::new, |d| d.path_at(self.cursor.max(0) as usize))
     }
 
     fn len(&self) -> i32 {
@@ -461,11 +543,21 @@ impl RawViewPanel {
         }
     }
 
-    /// Keep the scroll offset in range. The horizontal offset is only
-    /// limited by [`RawViewAction::Right`], so that scrolling vertically
-    /// past short lines doesn't change it.
+    /// Keep the cursor and scroll offset in range, with the cursor on
+    /// screen. The horizontal offset is only limited by
+    /// [`RawViewAction::Right`], so that scrolling vertically past short
+    /// lines doesn't change it.
     pub fn clamp(&mut self) {
-        let max_y = (self.len() - self.region.height()).max(0);
+        let len = self.len();
+        let height = self.region.height().max(1);
+        self.cursor = self.cursor.clamp(0, (len - 1).max(0));
+        if self.cursor < self.offset.y {
+            self.offset.y = self.cursor;
+        }
+        if self.cursor >= self.offset.y + height {
+            self.offset.y = self.cursor - height + 1;
+        }
+        let max_y = (len - self.region.height()).max(0);
         self.offset.y = self.offset.y.clamp(0, max_y);
         self.offset.x = self.offset.x.max(0);
     }
@@ -494,13 +586,22 @@ impl RawViewPanel {
 
     pub fn draw(&self, screen: &mut Screen) {
         let region = self.region.with_offset(Point::new(0, self.offset.x));
-        for (y, line) in self.visible_lines().iter().enumerate() {
+        let lines = self.visible_lines();
+        for (y, line) in lines.iter().enumerate() {
             let mut x = 0;
             for (text, attr) in line {
                 let chars: Vec<char> = text.chars().collect();
                 region.putstr_chars(screen, Point::new(y as i32, x), &chars, *attr);
                 x += chars.len() as i32;
             }
+        }
+        let y = self.cursor - self.offset.y;
+        if let (true, Some(line)) = (self.active, lines.get(y.max(0) as usize)) {
+            // Highlight the line's text, without the indentation.
+            let text: String = line.iter().map(|(s, _)| s.as_str()).collect();
+            let indent = text.chars().take_while(|&c| c == ' ').count() as i32;
+            let width = (line_width(line) - indent).max(1);
+            region.chgat(screen, Point::new(y, indent), width, A_REVERSE);
         }
     }
 
@@ -510,16 +611,22 @@ impl RawViewPanel {
         use RawViewAction::*;
         let page = self.region.height().max(1);
         match action {
-            Up => self.offset.y -= 1,
-            Down => self.offset.y += 1,
+            Up => self.cursor -= 1,
+            Down => self.cursor += 1,
             Left => self.offset.x -= HORIZONTAL_STEP,
             Right => self.scroll_right(),
-            FirstLine => self.offset.y = 0,
-            LastLine => self.offset.y = self.len(),
-            NextPage => self.offset.y += page,
-            PrevPage => self.offset.y -= page,
+            FirstLine => self.cursor = 0,
+            LastLine => self.cursor = self.len(),
+            NextPage => {
+                self.offset.y += page;
+                self.cursor += page;
+            }
+            PrevPage => {
+                self.offset.y -= page;
+                self.cursor -= page;
+            }
             FirstCol => self.offset.x = 0,
-            CopyContent => return false,
+            Enter | CopyContent => return false,
         }
         self.clamp();
         true
@@ -567,6 +674,93 @@ mod tests {
             }
         }
         assert_eq!(d.text(), expected.join("\n"));
+    }
+
+    #[test]
+    fn paths() {
+        let d = doc(r#"{"a": [1, {"b c": null}], "d": {}}"#);
+        // {
+        //   "a": [
+        //     1,
+        //     {
+        //       "b c": null
+        //     }
+        //   ],
+        //   "d": {}
+        // }
+        let a = TableKey::Str("a".to_string());
+        let expected = vec![
+            vec![],
+            vec![a.clone()],
+            vec![a.clone(), TableKey::Int(0)],
+            vec![a.clone(), TableKey::Int(1)],
+            vec![
+                a.clone(),
+                TableKey::Int(1),
+                TableKey::Str("b c".to_string()),
+            ],
+            vec![a.clone(), TableKey::Int(1)],
+            vec![a.clone()],
+            vec![TableKey::Str("d".to_string())],
+            vec![],
+            vec![],
+        ];
+        for (line, path) in expected.iter().enumerate() {
+            assert_eq!(&d.path_at(line), path, "line {line}");
+        }
+        assert_eq!(doc("[]").path_at(0), vec![]);
+        assert_eq!(doc("3").path_at(0), vec![]);
+        assert_eq!(doc(r#""x\ny""#).path_at(1), vec![]);
+    }
+
+    #[test]
+    fn cursor_scrolls() {
+        let mut p = RawViewPanel::default();
+        p.resize(Region::new(Point::ZERO, Point::new(3, 20)));
+        p.update(Arc::new(doc("[1, 2, 3, 4, 5]")), RawViewState::default());
+        for _ in 0..4 {
+            p.do_action(RawViewAction::Down);
+        }
+        assert_eq!((p.cursor, p.offset.y), (4, 2));
+        p.do_action(RawViewAction::LastLine);
+        assert_eq!((p.cursor, p.offset.y), (6, 4));
+        p.do_action(RawViewAction::PrevPage);
+        assert_eq!((p.cursor, p.offset.y), (3, 1));
+        p.do_action(RawViewAction::FirstLine);
+        assert_eq!((p.cursor, p.offset.y), (0, 0));
+        p.do_action(RawViewAction::Up);
+        assert_eq!((p.cursor, p.offset.y), (0, 0));
+        assert_eq!(p.selected_path(), vec![]);
+        p.do_action(RawViewAction::Down);
+        assert_eq!(p.selected_path(), vec![TableKey::Int(0)]);
+    }
+
+    #[test]
+    fn draws_cursor() {
+        let size = Point::new(3, 12);
+        let mut p = RawViewPanel::default();
+        p.resize(Region::new(Point::ZERO, size));
+        p.update(Arc::new(doc("[10, 2]")), RawViewState::default());
+        p.do_action(RawViewAction::Down);
+        let reversed = |p: &RawViewPanel| -> Vec<String> {
+            let mut screen = Screen::new(size);
+            p.draw(&mut screen);
+            screen
+                .rows()
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|c| if c.attr == A_REVERSE { '#' } else { '.' })
+                        .collect()
+                })
+                .collect()
+        };
+        assert_eq!(reversed(&p), ["............"; 3]);
+        p.active = true;
+        assert_eq!(
+            reversed(&p),
+            ["............", "..###.......", "............"]
+        );
     }
 
     #[test]
