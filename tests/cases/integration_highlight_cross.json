@@ -32,7 +32,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓     name n    x             ",
+        "V     name n    x             ",
         "0 {…} a       1 true          ",
         "1 {…} bb    -20               ",
         "2 {…} c     300 false         ",
@@ -60,7 +60,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓     name n    x             ",
+        "V     name n    x             ",
         "0 {…} a       1 true          ",
         "1 {…} bb    -20               ",
         "2 {…} c     300 false         ",
@@ -92,7 +92,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓     name n    x             ",
+        "V     name n    x             ",
         "0 {…} a       1 true          ",
         "1 {…} bb    -20               ",
         "2 {…} c     300 false         ",
@@ -120,7 +120,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓     name n    x             ",
+        "V     name n    x             ",
         "0 {…} a       1 true          ",
         "1 {…} bb    -20               ",
         "2 {…} c     300 false         ",
@@ -152,7 +152,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "→→→→ 0    1   2               ",
+        ">>>> 0    1   2               ",
         "     {…}  {…} {…}             ",
         "name a    bb  c               ",
         "n    1    -20 300             ",
@@ -184,7 +184,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                             ",
+        "V                             ",
         "0 a                           ",
         "1 bb                          ",
         "2 c                           ",
@@ -212,7 +212,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                             ",
+        "V                             ",
         "0 a                           ",
         "1 bb                          ",
         "2 c                           ",
