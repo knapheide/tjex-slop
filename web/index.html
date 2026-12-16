@@ -116,19 +116,16 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
       <button class="btn" id="paste">Paste JSON…</button>
     </div>
     <label class="check"><input type="checkbox" id="slurp"> Slurp: read all values into one array</label>
-    <p class="note">Or drop files anywhere on the page. Several files are slurped into one array. Nothing leaves your browser.</p>
 
     <h2>Output</h2>
     <div class="row">
       <button class="btn" id="save" disabled>Save output…</button>
     </div>
-    <p class="note">Saves the output as compact JSON, as <kbd>M-w</kbd> copies it.</p>
     <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
 
     <h2>Hotkeys</h2>
-    <p class="note" style="margin:0 0 4px">Click a function to run it. Global ones act on the panel that had the focus last.</p>
     <div id="hotkeys"></div>
-    <p class="note">The browser keeps <kbd>Tab</kbd>, <kbd>C-v</kbd>, <kbd>C-c</kbd>, <kbd>C-x</kbd> and Cmd shortcuts; some browsers never pass <kbd>C-n</kbd>, <kbd>C-t</kbd>, <kbd>C-w</kbd> to a page. Filters run with jaq.</p>
+    <p class="note">The browser keeps <kbd>Shift+Tab</kbd>, <kbd>C-v</kbd>, <kbd>C-c</kbd>, <kbd>C-x</kbd> and Cmd shortcuts; some browsers never pass <kbd>C-n</kbd>, <kbd>C-t</kbd>, <kbd>C-w</kbd> to a page. Filters run with jaq.</p>
   </div>
 </aside>
 
