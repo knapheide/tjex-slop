@@ -96,7 +96,7 @@ fn highlight_cross_marks_row_and_column() {
     assert_eq!(
         plain.lines(),
         [
-            "↓     a  bb    c",
+            "V     a  bb    c",
             "0 {…}  1 true  xyz",
             "1 {…} 22",
             "2 {…}  3 false null",
@@ -132,7 +132,7 @@ fn highlight_cross_marks_row_and_column() {
     assert_eq!(
         transposed.lines(),
         [
-            "→→ 0    1   2",
+            ">> 0    1   2",
             "   {…}  {…} {…}",
             "a  1    22  3",
             "bb true     false",

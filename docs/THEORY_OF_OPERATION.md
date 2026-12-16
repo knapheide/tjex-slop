@@ -246,7 +246,7 @@ JSON value: `k` on a transposed table still deletes a data column, which is
 shown as a row.
 
 The top-left corner cell of the table is filled with an arrow pointing to
-the outer keys: `↓↓↓` (row headers) or `→→→` (column headers, i.e.
+the outer keys: `VVV` (row headers) or `>>>` (column headers, i.e.
 transposed).
 
 ### Highlighting the row and column

@@ -36,7 +36,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
@@ -164,7 +164,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
@@ -192,7 +192,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "  \"first line\\n\\tindented\\u001b[1m\"     ",
         "                                        ",
         "                                        ",
@@ -252,7 +252,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
@@ -300,7 +300,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
