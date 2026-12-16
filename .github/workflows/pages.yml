@@ -1,0 +1,60 @@
+name: Pages
+
+# Publishes the web frontend (web/dist/tjex.html) to the gh-pages branch:
+#   main            → https://<owner>.github.io/<repo>/
+#   pull request N  → https://<owner>.github.io/<repo>/pr-preview/pr-N/
+# A PR preview is linked in a comment on the PR and removed when it closes.
+# Needs Settings → Pages → Source: "Deploy from a branch", branch gh-pages.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    # Pull requests from forks can't write to this repository.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@main
+      - name: Install Rust
+        if: github.event.action != 'closed'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        if: github.event.action != 'closed'
+        with:
+          workspaces: web
+      - name: Build the page
+        if: github.event.action != 'closed'
+        run: |
+          node web/build.mjs
+          mkdir site
+          cp web/dist/tjex.html site/index.html
+      - name: Publish main
+        if: github.event_name != 'pull_request'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: site
+          branch: gh-pages
+          clean-exclude: pr-preview/
+          force: false
+      - name: Publish the PR preview
+        if: github.event_name == 'pull_request'
+        uses: rossjrw/pr-preview-action@v1
+        with:
+          source-dir: site
+          preview-branch: gh-pages
+          umbrella-dir: pr-preview

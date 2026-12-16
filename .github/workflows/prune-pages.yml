@@ -1,0 +1,49 @@
+name: Prune gh-pages
+
+# Replaces the history of the gh-pages branch with a single commit holding
+# its current files, so the branch doesn't grow without bound. Run it from
+# the Actions tab ("Run workflow").
+
+on:
+  workflow_dispatch:
+    inputs:
+      remove_stale_previews:
+        description: Also remove previews of pull requests that are no longer open
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+  pull-requests: read
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@main
+        with:
+          ref: gh-pages
+          fetch-depth: 1
+      - name: Remove stale previews
+        if: inputs.remove_stale_previews
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          open=$(gh api "repos/${{ github.repository }}/pulls?state=open&per_page=100" --paginate --jq '.[].number')
+          for dir in pr-preview/pr-*/; do
+            [ -d "$dir" ] || continue
+            n=${dir#pr-preview/pr-}
+            n=${n%/}
+            if ! grep -qx "$n" <<<"$open"; then
+              echo "Removing $dir"
+              git rm -rq "$dir"
+            fi
+          done
+      - name: Squash the history
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout --orphan pruned
+          git commit -qm "Prune gh-pages history" --allow-empty
+          git push --force origin pruned:gh-pages
+          echo "gh-pages is now one commit: $(git ls-files | wc -l) files"
