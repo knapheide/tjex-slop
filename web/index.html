@@ -6,6 +6,7 @@
 <title>tjex</title>
 <style>
 :root {
+  color-scheme: dark;
   --bg: #101214; --fg: #d8dadd; --dim: #8b929b; --side: #16191d; --line: #262a30; --line2: #323842;
   --accent: #8fb4ff; --cross: #303030;
   --c1: #ff7b86; --c2: #9ece6a; --c3: #d7b56d; --c4: #7dcfff; --c5: #c49bf2;
@@ -23,7 +24,10 @@ button, input { font: inherit; color: inherit; }
 #raw { position: absolute; inset: 0; background: var(--bg); overflow: hidden; outline: none; }
 #raw[hidden] { display: none; }
 .rline { height: 20px; white-space: pre; }
-#inner { position: relative; }
+/* The stage is sized from JavaScript; clip it, so that only the table's own
+   size decides about scroll bars (a stage a fraction of a pixel too big, e.g.
+   while zooming, would otherwise toggle them back and forth). */
+#inner { position: relative; overflow: clip; min-width: 100%; min-height: 100%; }
 #stage { position: sticky; top: 0; left: 0; overflow: hidden; }
 .cell { position: absolute; white-space: pre; overflow: hidden; height: 20px; }
 .band { position: absolute; background: var(--cross); }
