@@ -506,7 +506,7 @@ impl Ui for FuzzUi {
             None => {
                 assert!(!self.quit_sent, "tjex did not quit");
                 self.quit_sent = true;
-                Some(resolve_alias("C-g").to_string())
+                Some(resolve_alias("C-q").to_string())
             }
         }
     }
@@ -526,7 +526,7 @@ impl Ui for FuzzUi {
 /// Bound keys (except those that quit), typed characters, and pauses (`None`)
 /// that give jq time to finish.
 fn arb_fuzz_key() -> impl Strategy<Value = Option<String>> {
-    let quit: HashSet<&str> = ["C-g", "C-d"].iter().map(|k| resolve_alias(k)).collect();
+    let quit: HashSet<&str> = ["C-q", "q"].iter().map(|k| resolve_alias(k)).collect();
     let bound: Vec<String> = default_bindings_info()
         .into_iter()
         .flat_map(|(_, functions)| functions)

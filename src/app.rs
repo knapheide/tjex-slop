@@ -53,7 +53,7 @@ pub enum GlobalAction {
 pub fn global_bindings() -> KeyBindings<GlobalAction> {
     use GlobalAction::*;
     let mut b = KeyBindings::default();
-    b.add(&["C-g", "C-d"], "quit", None, Quit);
+    b.add(&["C-q", "q"], "quit", None, Quit);
     b.add(
         &["M-o", "C-o"],
         "toggle_active",
@@ -69,7 +69,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         AddToHistory,
     );
     b.add(
-        &["g", "\n"],
+        &["g", "\n", "C-g"],
         "reload",
         Some("Re-run the current filter."),
         Reload,

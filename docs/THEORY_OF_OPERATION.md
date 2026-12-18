@@ -407,7 +407,7 @@ when bindings are added and reversed when documentation is generated.
    toggle raw view).
 
 This is why `⏎` means "enter cell" in the table but "reload" in the prompt,
-and `C-d` deletes a character in the prompt but quits from the table.
+and `q` is typed into the prompt but quits from the table.
 
 Actions return `Result<Option<Event>>`; errors (`TjexError`) and
 `Event::Status` messages are shown in the status line rather than aborting.
