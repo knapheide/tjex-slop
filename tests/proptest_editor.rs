@@ -235,6 +235,39 @@ proptest! {
         prop_assert_eq!(panel.content(), last);
     }
 
+    /// Each run of typing at a different place is its own undo step.
+    #[test]
+    fn typing_runs_undo_separately(
+        text in arb_text(),
+        runs in prop::collection::vec(
+            (any::<prop::sample::Index>(), prop::collection::vec(arb_char(), 1..4)),
+            1..6,
+        ),
+    ) {
+        let mut panel = TextEditPanel::new(&text);
+        let mut states = vec![panel.content()];
+        let mut last_end = None;
+        for (pos, chars) in &runs {
+            let pos = pos.index(panel.content().chars().count() + 1);
+            panel.set_cursor(pos);
+            for &c in chars {
+                panel.insert_char(c);
+            }
+            if last_end == Some(pos) {
+                // Typing right where the previous run ended continues it.
+                states.pop();
+            }
+            states.push(panel.content());
+            last_end = Some(panel.cursor);
+        }
+        for expected in states.iter().rev().skip(1) {
+            panel.undo();
+            prop_assert_eq!(&panel.content(), expected);
+        }
+        panel.undo();
+        prop_assert_eq!(panel.content(), text);
+    }
+
     /// Consecutive kills are joined in one entry, and rotating cycles
     /// through all entries.
     #[test]
