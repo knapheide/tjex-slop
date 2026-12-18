@@ -1,5 +1,5 @@
 {
-  "description": "Tab toggles the raw view: pretty-printed, highlighted json, or plain text for a single string.\nRight scrolls horizontally, but not past the end of the widest visible line.\nThe scroll position is remembered per jq filter, also when the filter changes while the raw view is open (ESC).\nIt also works for null, which has no table, and returns to the panel it was opened from.",
+  "description": "Tab toggles the raw view: pretty-printed, highlighted json, or plain text for a single string.\nRight scrolls horizontally, but not past the end of the widest visible line.\nThe scroll position is remembered per jq filter, also when the filter changes while the raw view is open (ESC).\nIt also works for null, which has no table, and leaves the focus in the prompt when toggled from there.",
   "screen_shape": [
     10,
     40
@@ -36,7 +36,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
@@ -140,7 +140,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
@@ -168,7 +168,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "  \"first line\\n\\tindented\\u001b[1m\"     ",
         "                                        ",
         "                                        ",
@@ -228,7 +228,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
@@ -276,7 +276,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓↓↓↓                                   k",
+        "VVVV                                   k",
         "list […]                                ",
         "obj  {…}                               n",
         "s    \"first line\\n\\tindented\\u001b[1m\"  ",
