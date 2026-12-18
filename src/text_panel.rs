@@ -140,7 +140,7 @@ pub fn prompt_bindings() -> KeyBindings<PromptAction> {
 }
 
 fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+    c.is_ascii_alphanumeric()
 }
 
 /// A single-line text editor with emacs-like key bindings.
@@ -367,8 +367,28 @@ mod tests {
         p.do_action(PromptAction::ForwardWord);
         assert_eq!(p.cursor, 3);
         p.do_action(PromptAction::ForwardWord);
-        assert_eq!(p.cursor, 12);
+        assert_eq!(p.cursor, 8);
         p.do_action(PromptAction::BackwardWord);
         assert_eq!(p.cursor, 5);
+        p.do_action(PromptAction::ForwardWord);
+        p.do_action(PromptAction::ForwardWord);
+        assert_eq!(p.cursor, 12);
+    }
+
+    #[test]
+    fn underscore_is_word_boundary() {
+        let mut p = TextEditPanel::new("foo_bar baz");
+        p.do_action(PromptAction::Home);
+        p.do_action(PromptAction::ForwardWord);
+        assert_eq!(p.cursor, 3);
+        p.do_action(PromptAction::ForwardWord);
+        assert_eq!(p.cursor, 7);
+        p.do_action(PromptAction::ForwardWord);
+        assert_eq!(p.cursor, 11);
+        p.do_action(PromptAction::Home);
+        p.do_action(PromptAction::ForwardWord);
+        p.do_action(PromptAction::ForwardWord);
+        p.do_action(PromptAction::DeletePrevWord);
+        assert_eq!(p.content(), "foo_ baz");
     }
 }
