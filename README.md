@@ -63,10 +63,6 @@ This needs `~/.jq` to be a directory.
 If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
 `tjex --print-module` prints the module, if you would rather keep your own copy.
 
-**For packagers:** please install `jq/tjex.jq` alongside the binary as `<prefix>/lib/jq/tjex.jq` and `<prefix>/lib/gojq/tjex.jq` (or just `<prefix>/lib/tjex.jq`).
-jq, jaq and gojq search there by default (relative to their own binary), so `include "tjex";` works without any setup if they share the prefix.
-tjex itself does not depend on that file.
-
 ## Hotkeys
 
 ### Global

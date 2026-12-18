@@ -116,7 +116,6 @@ It is embedded into the binary (`jq::MODULE`) and made available to every filter
   Prompts starting with `import`/`include` fail in this mode.
 
 `include` with a `search` path works the same in jq, jaq and gojq (`tests/jq_module.rs`).
-tjex never reads a module installed by a package, so a missing or outdated system copy cannot break it.
 
 jq's stdout is parsed as **a single JSON value**.
 If a filter produces multiple outputs, parsing fails and the error is shown in the status line — the user is expected to wrap such filters in `[...]`.

@@ -111,7 +111,7 @@ fn user_directives_with_include() {
     }
 }
 
-/// What users and packagers do: put `tjex.jq` on the module search path.
+/// What users do: put `tjex.jq` on the module search path.
 #[test]
 fn plain_jq_can_include_module() {
     let dir = tempfile::tempdir().unwrap();
