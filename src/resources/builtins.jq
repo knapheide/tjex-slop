@@ -20,11 +20,14 @@ def expand($key):
   expand($key; $key);
 
 # Remove the key $k. Objects are rebuilt with with_entries, which keeps the
-# order of the remaining keys (jaq's del can reorder them); anything else,
-# e.g. arrays, uses del.
+# order of the remaining keys (jaq's del can reorder them); arrays use del.
+# null and arrays without index $k are returned unchanged, as jq's del does
+# but jaq's del does not.
 def delkey($k):
-  if type == "object"
-  then with_entries(select(.key != $k))
+  if type == "object" then with_entries(select(.key != $k))
+  elif type == "null" then .
+  elif type == "array" and ($k | type) == "number"
+       and ($k >= length or $k < -length) then .
   else del(.[$k])
   end;
 
