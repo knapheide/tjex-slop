@@ -32,6 +32,7 @@ This has three consequences that shape the whole design:
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
 | `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
+| `help.rs` | The help overlay: which hotkeys are available in the active panel (global keys minus those shadowed by the panel or by text input in the prompt), laid out in a scrollable box, and its own key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -303,9 +304,13 @@ This keeps config files from the Python version valid.
 
 1. The active panel's bindings are consulted (prompt, table or raw view).
    In the prompt, an unbound printable character is inserted.
-2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view).
+2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view, help).
 
 This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
+
+While the help overlay is open, it takes every key first: its own `[bindings.help]` scroll or close it, a key bound to the global `help` closes it, one bound to `quit` quits, and everything else is ignored.
+The overlay lists what this dispatch would do right now: the active panel's functions, then the global ones with the keys removed that step 1 already consumes (a panel binding of the same key, or text input in the prompt).
+It is built from the effective bindings, so config rebinds show up.
 
 Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status` messages are shown in the status line rather than aborting.
 
