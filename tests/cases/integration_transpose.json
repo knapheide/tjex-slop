@@ -141,7 +141,7 @@
         "                                                  ",
         "                                                  ",
         "                                                  ",
-        "> map_values(del(.name))                          ",
+        "> map_values(delkey(\"name\"))                      ",
         "                                                  "
       ]
     },

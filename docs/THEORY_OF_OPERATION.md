@@ -32,7 +32,7 @@ shape the whole design:
 | `main.rs` | CLI parsing, input preparation, config loading, the crossterm `TerminalUi`. |
 | `app.rs` | `Tjex`: the main loop, panel layout, key dispatch, and every action that rewrites the prompt. Defines the `Ui` trait. |
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
-| `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `is_iterable`). |
+| `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `delkey`, `transp`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
@@ -116,7 +116,9 @@ Feeding via stdin rather than file arguments is what keeps this behaviour
 consistent across jq, jaq and gojq.
 
 The prelude (`builtins.jq`) defines `expand($key)`, used by the table's
-expand actions, and `transp`, used by `transpose_data` (`T`) to swap the
+expand actions, `delkey($key)`, used by the delete actions to remove a key
+while keeping the order of the other keys (jaq's `del` can reorder them), and
+`transp`, used by `transpose_data` (`T`) to swap the
 data's rows and columns. Because it is textually prepended, it works with any jq
 implementation without module support.
 
@@ -282,7 +284,7 @@ handled locally by `TablePanel::do_action`. All others are handled in
 | `enter_row` (`M-⏎`) | append selector for the row |
 | `expand_row` (`E`) | `… \| expand(<row key>)` |
 | `expand_col` (`e`) | `… \| map_values(expand(<col key>))` |
-| `delete_row` (`K`) / `delete_col` (`k`) | `… \| del(.key)` / `… \| map_values(del(.key))` |
+| `delete_row` (`K`) / `delete_col` (`k`) | `… \| delkey(<row key>)` / `… \| map_values(delkey(<col key>))` |
 | `select_col` (`m`) | `… \| map_values(.key)` |
 | `sort_by_col` (`s`) | `… \| sort_by(.key)` (or `sort` on the value column); arrays only |
 | `transpose_data` (`T`) | `… \| transp`: `.[r][c]` becomes `.[c][r]`, unlike `t`, which only changes the display |
