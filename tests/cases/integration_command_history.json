@@ -22,7 +22,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓     c 0 1                             ",
+        "V     c 0 1                             ",
         "a […]   1 2                             ",
         "b {…} 3                                 ",
         "                                        ",
@@ -74,7 +74,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "0 a                                     ",
         "1 b                                     ",
         "                                        ",
@@ -90,7 +90,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "c 3                                     ",
         "                                        ",
         "                                        ",
@@ -106,7 +106,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "0 1                                     ",
         "1 2                                     ",
         "                                        ",
@@ -122,7 +122,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "0 1                                     ",
         "1 2                                     ",
         "                                        ",
@@ -138,7 +138,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "c 3                                     ",
         "                                        ",
         "                                        ",
@@ -154,7 +154,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "0 a                                     ",
         "1 b                                     ",
         "                                        ",
@@ -182,7 +182,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "c 3                                     ",
         "                                        ",
         "                                        ",
@@ -198,7 +198,7 @@
       "op": "expect",
       "timeout": 1,
       "content": [
-        "↓                                       ",
+        "V                                       ",
         "0 1                                     ",
         "1 2                                     ",
         "                                        ",

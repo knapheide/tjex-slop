@@ -69,12 +69,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         Some("Append tjex call with current command to shell's history"),
         AddToHistory,
     );
-    b.add(
-        &["g", "\n"],
-        "reload",
-        Some("Re-run the current filter."),
-        Reload,
-    );
+    b.add(&["g"], "reload", Some("Re-run the current filter."), Reload);
     b.add(
         &["\t"],
         "toggle_raw_view",
@@ -417,10 +412,7 @@ impl Tjex {
                     self.prompt.set_content(&command);
                 }
             }
-            PromptAction::Submit => {
-                self.command_history.push(&self.prompt.content());
-                return Ok(Some(Event::Key("\n".to_string())));
-            }
+            PromptAction::Submit => self.command_history.push(&self.prompt.content()),
             _ => self.prompt.do_action(action),
         }
         Ok(None)

@@ -373,7 +373,7 @@ immediately after a yank replaces the yanked text with the previous entry.
 
 **Command history.** Separate from undo: `⏎` in the prompt pushes the filter
 to an in-memory `CommandHistory` (deduplicated, so a repeat moves to the
-newest position) and then falls through to the global reload. `↑`/`↓` browse
+newest position); it does not re-run jq. `↑`/`↓` browse
 it, saving the typed line as a draft that `↓` restores past the newest entry.
 The newest entry is skipped when it equals the prompt (or the draft on the
 way down), so `↑` right after `⏎` goes straight to the previous filter.
@@ -417,7 +417,7 @@ when bindings are added and reversed when documentation is generated.
    toggle raw view).
 
 This is why `⏎` means "enter cell" in the table but "submit" (add to
-command history, then fall through to "reload") in the prompt,
+command history) in the prompt,
 and `C-d` deletes a character in the prompt but quits from the table.
 
 Actions return `Result<Option<Event>>`; errors (`TjexError`) and

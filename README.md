@@ -56,7 +56,7 @@ cargo install --path .
 | `C-_` <br> `ESC` | undo |  |
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
-| `g` <br> `\n` | reload | Re-run the current filter. |
+| `g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
 
 ### In Prompt
@@ -80,7 +80,7 @@ cargo install --path .
 | `M-y` | rotate |  |
 | `KEY_UP` | history_prev | Previous command in history |
 | `KEY_DOWN` | history_next | Next command in history |
-| `\n` | submit | Add command to history and re-run it |
+| `\n` | submit | Add command to history |
 
 ### In Table
 | Key | Function | Description |

@@ -151,12 +151,7 @@ pub fn prompt_bindings() -> KeyBindings<PromptAction> {
         Some("Next command in history"),
         HistoryNext,
     );
-    b.add(
-        &["\n"],
-        "submit",
-        Some("Add command to history and re-run it"),
-        Submit,
-    );
+    b.add(&["\n"], "submit", Some("Add command to history"), Submit);
     b
 }
 
