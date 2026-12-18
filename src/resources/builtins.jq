@@ -19,6 +19,22 @@ def expand($key; $prefix):
 def expand($key):
   expand($key; $key);
 
+# Expand every child that is an array or object, one level deep, as expand
+# does for a single key. Unchanged if no child is an array or object.
+def expand_all:
+  if is_iterable and ([.[] | select(is_iterable)] | length > 0)
+  then
+    to_entries
+    | map(.key as $prefix
+          | if .value | is_iterable
+            then (.value | to_entries | map(.key = "\($prefix).\(.key)"))
+            else [.]
+            end)
+    | flatten(1)
+    | map(.key = "\(.key)")
+    | from_entries
+  end;
+
 # Remove the key $k. Objects are rebuilt with with_entries, which keeps the
 # order of the remaining keys (jaq's del can reorder them); arrays use del.
 # null and arrays without index $k are returned unchanged, as jq's del does
