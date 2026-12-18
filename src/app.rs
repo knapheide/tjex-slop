@@ -7,6 +7,7 @@ use std::process::Command;
 use serde_json::Value;
 
 use crate::bindings::{FunctionInfo, KeyBindings};
+use crate::command_history::CommandHistory;
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
 use crate::jq::{
@@ -20,7 +21,7 @@ use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
-use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
+use crate::text_panel::{PromptAction, PromptEdit, TextEditPanel, TextPanel, prompt_bindings};
 
 /// Something that can display the screen and deliver key presses.
 pub trait Ui {
@@ -69,7 +70,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         AddToHistory,
     );
     b.add(
-        &["g", "\n", "C-g"],
+        &["g", "C-g"],
         "reload",
         Some("Re-run the current filter."),
         Reload,
@@ -157,6 +158,7 @@ pub struct Tjex {
     jq: Jq,
     current_command: String,
     table_cursor_history: HashMap<String, TableState>,
+    command_history: CommandHistory<PromptEdit>,
     bindings: KeyBindings<GlobalAction>,
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
@@ -192,6 +194,7 @@ impl Tjex {
             active: Active::Table,
             current_command: command.to_string(),
             table_cursor_history: HashMap::new(),
+            command_history: CommandHistory::default(),
             bindings: global_bindings(),
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
@@ -399,11 +402,24 @@ impl Tjex {
     }
 
     fn do_prompt(&mut self, action: PromptAction) -> Result<Option<Event>> {
-        if action == PromptAction::Copy {
-            self.config.do_copy(&self.prompt.content())?;
-            return Ok(Some(Event::Status("Copied.".to_string())));
+        match action {
+            PromptAction::Copy => {
+                self.config.do_copy(&self.prompt.content())?;
+                return Ok(Some(Event::Status("Copied.".to_string())));
+            }
+            PromptAction::HistoryPrev => {
+                if let Some(edit) = self.command_history.older(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
+                }
+            }
+            PromptAction::HistoryNext => {
+                if let Some(edit) = self.command_history.newer(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
+                }
+            }
+            PromptAction::Submit => self.command_history.push(self.prompt.edit()),
+            _ => self.prompt.do_action(action),
         }
-        self.prompt.do_action(action);
         Ok(None)
     }
 

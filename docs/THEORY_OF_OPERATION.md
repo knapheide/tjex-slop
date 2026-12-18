@@ -34,6 +34,7 @@ This has three consequences that shape the whole design:
 | `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
+| `command_history.rs` | Shell-like history of submitted prompt commands (`↑`/`↓`). |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
 | `screen.rs` | A curses-like in-memory character buffer and clipped, scrollable `Region`s. |
 | `keys.rs` | Translating crossterm key events into curses-style key names, plus aliases like `C-g`. |
@@ -265,7 +266,7 @@ A redraw therefore costs at most a scan over the siblings on the path to the fir
 Changing the filter while it is open (e.g. `ESC`) shows the new output at that filter's remembered position and cursor.
 Scrolling right stops once the widest visible line fits; the horizontal offset is otherwise left alone so that scrolling past short lines doesn't reset it.
 
-## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
+## 9. The prompt editor (`text_panel.rs`, `history.rs`, `command_history.rs`, `kill_ring.rs`)
 
 `TextEditPanel` is a single-line editor over a `Vec<char>` with emacs bindings and horizontal scrolling.
 The scroll offset is recomputed on every cursor move and on resize, so the cursor is always visible, even when the initial `--command` is longer than the prompt or the terminal narrows.
@@ -278,6 +279,14 @@ So one undo reverts one run of typing in one place, and one undo reverts one tab
 States compare equal by content only, so cursor-only differences don't create history entries.
 
 **Kill ring.** Consecutive kills are merged into one entry (prepended for backward kills, appended for forward kills); `C-y` yanks, and `M-y` immediately after a yank replaces the yanked text with the previous entry.
+
+**Command history.** Separate from undo: `⏎` in the prompt pushes the filter to an in-memory `CommandHistory` (deduplicated, so a repeat moves to the newest position); it does not re-run jq.
+`↑`/`↓` browse it.
+Every entry and the draft (the line typed before browsing started) is a slot holding a `PromptEdit`: content, cursor and undo `History`.
+Moving swaps the prompt's `PromptEdit` into its slot and the target's out, so edits are kept per entry for the session, and undo and `ESC` never leave the current entry.
+An entry gets a fresh `PromptEdit` on its first visit, except that a submitted filter keeps the one it was built with, so undo after `⏎` still walks back up the navigation path.
+The newest entry is skipped when it equals the prompt (or the draft on the way down), so `↑` right after `⏎` goes straight to the previous filter.
+Table actions do not add entries.
 
 ## 10. Rendering (`screen.rs`, `main.rs`)
 
@@ -305,7 +314,7 @@ This keeps config files from the Python version valid.
    In the prompt, an unbound printable character is inserted.
 2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view).
 
-This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
+This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "submit" (add to command history) in the prompt, and `q` is typed into the prompt but quits from the table.
 
 Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status` messages are shown in the status line rather than aborting.
 

@@ -55,7 +55,7 @@ cargo install --path .
 | `C-_` <br> `ESC` | undo |  |
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
-| `g` <br> `\n` <br> `C-g` | reload | Re-run the current filter. |
+| `g` <br> `C-g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
 
 ### In Prompt
@@ -77,6 +77,9 @@ cargo install --path .
 | `KEY_HOME` <br> `C-a` | home |  |
 | `C-y` | yank |  |
 | `M-y` | rotate |  |
+| `KEY_UP` | history_prev | Previous command in history |
+| `KEY_DOWN` | history_next | Next command in history |
+| `\n` | submit | Add command to history |
 
 ### In Table
 | Key | Function | Description |
@@ -171,7 +174,7 @@ The hotkey tables above are checked by `cargo test` as well; regenerate them wit
   It has a `:try` sub-command that provides a nushell prompt.
 
 ## TODO
-* Separate persistent command history for TextEditPanel
+* Persist prompt command history across sessions
 * Multi-line cells
 * Configurable number formatting
   * More precision for small numbers

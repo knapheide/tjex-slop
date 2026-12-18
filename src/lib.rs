@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod bindings;
+pub mod command_history;
 pub mod config;
 pub mod error;
 pub mod history;
