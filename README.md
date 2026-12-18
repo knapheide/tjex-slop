@@ -21,7 +21,7 @@ The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json
 (or as plain text, if it is a single string).
-When you are done, exit with `C-g`.
+When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
 
@@ -51,12 +51,12 @@ cargo install --path .
 ### Global
 | Key | Function | Description |
 | --- | --- | --- |
-| `C-g` <br> `C-d` | quit |  |
+| `C-q` <br> `q` | quit |  |
 | `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table (or raw view, if open) |
 | `C-_` <br> `ESC` | undo |  |
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
-| `g` | reload | Re-run the current filter. |
+| `g` <br> `C-g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
 
 ### In Prompt
