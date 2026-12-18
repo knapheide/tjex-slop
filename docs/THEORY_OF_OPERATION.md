@@ -32,7 +32,6 @@ shape the whole design:
 | `main.rs` | CLI parsing, input preparation, config loading, the crossterm `TerminalUi`. |
 | `app.rs` | `Tjex`: the main loop, panel layout, key dispatch, and every action that rewrites the prompt. Defines the `Ui` trait. |
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
-| `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
@@ -45,11 +44,13 @@ shape the whole design:
 | `bindings.rs` | Generic `KeyBindings<A>`: key name → named function → action enum. |
 | `config.rs` | `config.toml` loading, generating the commented example config, clipboard copy, README hotkey tables. |
 | `tempfiles.rs`, `log.rs`, `error.rs`, `point.rs` | Small utilities. |
+| `../jq/tjex.jq` | The tjex builtins (`expand`, `is_iterable`) as a jq module, embedded into the binary. |
 
 ## 3. Startup (`main.rs`)
 
 1. Parse arguments with clap (`file…`, `--command`, `--slurp`,
    `--null-input`, `--max-cell-width`, `--config`, `--logfile`).
+   `--print-module` prints the builtins module and exits.
 2. **Normalise inputs to regular files.** jq is re-run on every prompt
    change, so the input must be re-readable:
    * `--null-input` replaces the inputs with a temp file containing `null`.
@@ -63,6 +64,7 @@ shape the whole design:
    is written there (every option and every default binding, commented out)
    and defaults are used.
 4. Construct `Tjex`, which also applies the config's key rebindings.
+   Then set up the builtins module (`jq::setup_prelude`, see §5).
 5. Enter raw mode and the alternate screen (`TerminalUi::new`). A panic hook
    restores the terminal so a crash doesn't leave the shell unusable.
 6. `Tjex::run` until quit, then restore the terminal and exit.
@@ -106,7 +108,7 @@ application testable headlessly (§13).
 For a prompt `F`, tjex runs:
 
 ```
-<jq_command> [--slurp] '<contents of builtins.jq><F or ".">'
+<jq_command> [--slurp] 'include "tjex" {search: "<module dir>"}; <F or ".">'
 ```
 
 with all input files concatenated onto jq's **stdin** (a feeder thread copies
@@ -115,9 +117,29 @@ than one input file was given, so multiple files always appear as one array.
 Feeding via stdin rather than file arguments is what keeps this behaviour
 consistent across jq, jaq and gojq.
 
-The prelude (`builtins.jq`) defines `expand($key)`, used by the table's
-expand actions. Because it is textually prepended, it works with any jq
-implementation without module support.
+### The builtins module
+
+`jq/tjex.jq` defines `expand($key)`, used by the table's expand actions. It
+is embedded into the binary (`jq::MODULE`) and made available to every filter
+according to a `Prelude`:
+
+* `Prelude::Include(dir)`: at startup, `jq::setup_prelude` writes the module
+  to `$XDG_DATA_HOME/tjex/tjex.jq` (default `~/.local/share/tjex/tjex.jq`),
+  only if the file is missing or differs, replacing it atomically. Filters
+  then start with `include "tjex" {search: "<dir>"};`. The absolute search
+  path in the directive, rather than `-L`, leaves jq's default module search
+  path alone, so the user's own `import`s still work. Since `import` and
+  `include` must come first in a jq program, a prompt that starts with one
+  works too. Because the file always matches the running binary, users can
+  symlink it into `~/.jq/` to use the builtins from plain jq (see README).
+* `Prelude::Inline`: the module text is prepended to the filter. This is the
+  fallback if the file cannot be written, and the default of `Jq` (and thus
+  of `Tjex` constructed in tests, unless they call `set_jq_prelude`). Prompts
+  starting with `import`/`include` fail in this mode.
+
+`include` with a `search` path works the same in jq, jaq and gojq
+(`tests/jq_module.rs`). tjex never reads a module installed by a package, so
+a missing or outdated system copy cannot break it.
 
 jq's stdout is parsed as **a single JSON value**. If a filter produces
 multiple outputs, parsing fails and the error is shown in the status line —
