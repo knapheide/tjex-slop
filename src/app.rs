@@ -53,7 +53,7 @@ pub enum GlobalAction {
 pub fn global_bindings() -> KeyBindings<GlobalAction> {
     use GlobalAction::*;
     let mut b = KeyBindings::default();
-    b.add(&["C-g", "C-d"], "quit", None, Quit);
+    b.add(&["C-q", "q"], "quit", None, Quit);
     b.add(
         &["M-o", "C-o"],
         "toggle_active",
@@ -69,7 +69,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         AddToHistory,
     );
     b.add(
-        &["g", "\n"],
+        &["g", "\n", "C-g"],
         "reload",
         Some("Re-run the current filter."),
         Reload,
@@ -459,20 +459,14 @@ impl Tjex {
             }
             DeleteRow => {
                 let key = self.table.row_key()?;
-                if *key == TableKey::Undefined {
-                    return Err(not_iterable());
-                }
-                let filter = format!("del({})", standalone_selector(&key_to_selector(key)));
+                let filter = format!("delkey({})", key_json(key).ok_or_else(not_iterable)?);
                 self.prompt_append(&filter, Some(self.table.state()));
             }
             DeleteCol => {
                 let key = self.table.col_key()?;
-                if *key == TableKey::Undefined {
-                    return Err(not_iterable());
-                }
                 let filter = format!(
-                    "map_values(del({}))",
-                    standalone_selector(&key_to_selector(key))
+                    "map_values(delkey({}))",
+                    key_json(key).ok_or_else(not_iterable)?
                 );
                 self.prompt_append(&filter, Some(self.table.state()));
             }

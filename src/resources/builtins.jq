@@ -35,6 +35,18 @@ def expand_all:
     | from_entries
   end;
 
+# Remove the key $k. Objects are rebuilt with with_entries, which keeps the
+# order of the remaining keys (jaq's del can reorder them); arrays use del.
+# null and arrays without index $k are returned unchanged, as jq's del does
+# but jaq's del does not.
+def delkey($k):
+  if type == "object" then with_entries(select(.key != $k))
+  elif type == "null" then .
+  elif type == "array" and ($k | type) == "number"
+       and ($k >= length or $k < -length) then .
+  else del(.[$k])
+  end;
+
 # Transpose the data: .[r][c] becomes .[c][r]. The columns are the keys of the
 # rows that are arrays or objects. Each new row has the type of the input;
 # missing cells are null in arrays and omitted in objects. The result is an
