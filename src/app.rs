@@ -202,6 +202,11 @@ impl Tjex {
         Ok(tjex)
     }
 
+    /// Set how the tjex builtins are made available to jq filters.
+    pub fn set_jq_prelude(&mut self, prelude: crate::jq::Prelude) {
+        self.jq.set_prelude(prelude);
+    }
+
     fn apply_config_bindings(&mut self) -> Result<()> {
         for (panel, keys) in &self.config.bindings {
             for (key, function) in keys {

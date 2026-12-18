@@ -1,8 +1,8 @@
 //! Running jq (or a compatible implementation) in the background.
 
-use std::fs::File;
-use std::io::{self, Read};
-use std::path::PathBuf;
+use std::fs::{self, File};
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -18,7 +18,91 @@ use crate::json::dumps_str;
 use crate::json_table::{Table, TableKey, json_to_table};
 use crate::raw_view::RawDoc;
 
-pub const PRELUDE: &str = include_str!("resources/builtins.jq");
+/// The tjex builtins (`expand`, ...), as a jq module named `tjex`.
+pub const MODULE: &str = include_str!("../jq/tjex.jq");
+
+/// File name of [`MODULE`], so that `include "tjex";` finds it.
+pub const MODULE_FILE: &str = "tjex.jq";
+
+/// How the builtins are made available to a filter.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Prelude {
+    /// `include` the module from this directory (see [`install_module`]).
+    Include(PathBuf),
+    /// Prepend the text of the module to the filter. Works without a file,
+    /// but breaks filters that start with `import` or `include`.
+    #[default]
+    Inline,
+}
+
+impl Prelude {
+    /// The text to put in front of a filter.
+    pub fn header(&self) -> String {
+        match self {
+            Prelude::Include(dir) => {
+                let dir = dumps_str(&dir.to_string_lossy());
+                format!("include \"tjex\" {{search: {dir}}}; ")
+            }
+            Prelude::Inline => MODULE.to_string(),
+        }
+    }
+}
+
+/// The directory tjex keeps its copy of the module in:
+/// `$XDG_DATA_HOME/tjex`, or `~/.local/share/tjex`.
+pub fn default_module_dir() -> Option<PathBuf> {
+    let non_empty = |v: std::ffi::OsString| (!v.is_empty()).then(|| PathBuf::from(v));
+    std::env::var_os("XDG_DATA_HOME")
+        .and_then(non_empty)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .and_then(non_empty)
+                .map(|h| h.join(".local").join("share"))
+        })
+        .map(|d| d.join("tjex"))
+}
+
+/// Write [`MODULE`] to `dir`, unless it is already there with the same
+/// content. The file is replaced atomically, so that concurrently running
+/// tjex instances (or a jq reading it) never see a partial file.
+pub fn install_module(dir: &Path) -> io::Result<()> {
+    let path = dir.join(MODULE_FILE);
+    if fs::read(&path).is_ok_and(|content| content == MODULE.as_bytes()) {
+        return Ok(());
+    }
+    fs::create_dir_all(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    tmp.write_all(MODULE.as_bytes())?;
+    tmp.flush()?;
+    #[cfg(unix)]
+    {
+        // A temp file is only readable by its owner; this is a normal file.
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o644))?;
+    }
+    tmp.persist(&path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+/// Install the module into [`default_module_dir`] and include it from there,
+/// falling back to [`Prelude::Inline`] if that fails.
+pub fn setup_prelude() -> Prelude {
+    let Some(dir) = default_module_dir() else {
+        crate::log::debug("No module directory (HOME is not set), inlining builtins");
+        return Prelude::Inline;
+    };
+    match install_module(&dir) {
+        Ok(()) => Prelude::Include(dir),
+        Err(e) => {
+            crate::log::debug(&format!(
+                "Could not write {}: {e}, inlining builtins",
+                dir.join(MODULE_FILE).display()
+            ));
+            Prelude::Inline
+        }
+    }
+}
 
 static IDENTIFIER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\A[a-zA-Z_][a-zA-Z0-9_]*\z").unwrap());
@@ -191,6 +275,7 @@ pub struct Jq {
     extra_args: Vec<String>,
     jq_command: String,
     float_precision: i32,
+    prelude: Prelude,
     pub command: Option<String>,
     pending: Option<Pending>,
     pub latest_status: JqStatus,
@@ -208,6 +293,7 @@ impl Jq {
             extra_args,
             jq_command,
             float_precision,
+            prelude: Prelude::default(),
             command: None,
             pending: None,
             latest_status: JqStatus {
@@ -218,10 +304,15 @@ impl Jq {
         }
     }
 
+    /// Set how the builtins are made available. Takes effect with the next run.
+    pub fn set_prelude(&mut self, prelude: Prelude) {
+        self.prelude = prelude;
+    }
+
     fn args(&self, command: &str) -> Vec<String> {
         let filter = if command.is_empty() { "." } else { command };
         let mut args = self.extra_args.clone();
-        args.push(format!("{PRELUDE}{filter}"));
+        args.push(format!("{}{filter}", self.prelude.header()));
         args
     }
 
@@ -343,5 +434,34 @@ mod tests {
         assert_eq!(append_selector(".foo | .bar", ".baz"), ".foo | .bar.baz");
         assert_eq!(append_selector("map(.a)", ".b"), "map(.a) | .b");
         assert_eq!(append_selector("map(.a)", "[0]"), "map(.a) | .[0]");
+    }
+
+    #[test]
+    fn prelude_header() {
+        assert_eq!(
+            Prelude::Include(PathBuf::from("/a \"b\"")).header(),
+            r#"include "tjex" {search: "/a \"b\""}; "#
+        );
+        assert!(Prelude::Inline.header().ends_with('\n'));
+    }
+
+    #[test]
+    fn install_module_writes_and_updates() {
+        let dir = tempfile::tempdir().unwrap();
+        let module_dir = dir.path().join("nested").join("tjex");
+        install_module(&module_dir).unwrap();
+        let path = module_dir.join(MODULE_FILE);
+        assert_eq!(fs::read_to_string(&path).unwrap(), MODULE);
+        fs::write(&path, "stale").unwrap();
+        install_module(&module_dir).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), MODULE);
+        // Nothing but the module is left behind.
+        assert_eq!(fs::read_dir(&module_dir).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&path).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o644);
+        }
     }
 }

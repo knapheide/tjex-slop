@@ -6,7 +6,7 @@ use proptest::prelude::*;
 use serde_json::Value;
 
 use common::*;
-use tjex::jq::{PRELUDE, append_selector, key_to_selector, keys_to_selector, standalone_selector};
+use tjex::jq::{MODULE, append_selector, key_to_selector, keys_to_selector, standalone_selector};
 use tjex::json_table::TableKey;
 
 /// A value together with a path of keys leading into it.
@@ -177,7 +177,7 @@ proptest! {
             return Ok(());
         }
         let input = Value::from(rows).to_string();
-        let out = run_jq(&format!("{PRELUDE}transp"), &input);
+        let out = run_jq(&format!("{MODULE}transp"), &input);
         let expected = run_jq("transpose", &input);
         prop_assert!(out.success, "{}", out.stderr);
         prop_assert_eq!(out.stdout, expected.stdout, "input {}", input);
@@ -212,7 +212,7 @@ proptest! {
             })
             .collect();
         let input = container(outer_object, rows, "r").to_string();
-        let out = run_jq(&format!("{PRELUDE}transp | transp"), &input);
+        let out = run_jq(&format!("{MODULE}transp | transp"), &input);
         // Compare with jq's own rendering, which may print numbers differently.
         let expected = run_jq(".", &input);
         prop_assert!(out.success, "{}", out.stderr);
