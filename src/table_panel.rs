@@ -79,6 +79,8 @@ pub enum TableAction {
     CopyCellContent,
     ExpandRow,
     ExpandCol,
+    ExpandAllRows,
+    ExpandAllCols,
     DeleteRow,
     DeleteCol,
     SelectCol,
@@ -169,6 +171,18 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         "expand_col",
         Some("Expand the selected column"),
         ExpandCol,
+    );
+    b.add(
+        &["A"],
+        "expand_all_rows",
+        Some("Expand all rows by one level"),
+        ExpandAllRows,
+    );
+    b.add(
+        &["a"],
+        "expand_all_cols",
+        Some("Expand all columns by one level"),
+        ExpandAllCols,
     );
     b.add(
         &["K"],

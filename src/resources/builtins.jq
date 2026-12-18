@@ -19,6 +19,22 @@ def expand($key; $prefix):
 def expand($key):
   expand($key; $key);
 
+# Expand every child that is an array or object, one level deep, as expand
+# does for a single key. Unchanged if no child is an array or object.
+def expand_all:
+  if is_iterable and ([.[] | select(is_iterable)] | length > 0)
+  then
+    to_entries
+    | map(.key as $prefix
+          | if .value | is_iterable
+            then (.value | to_entries | map(.key = "\($prefix).\(.key)"))
+            else [.]
+            end)
+    | flatten(1)
+    | map(.key = "\(.key)")
+    | from_entries
+  end;
+
 # Transpose the data: .[r][c] becomes .[c][r]. The columns are the keys of the
 # rows that are arrays or objects. Each new row has the type of the input;
 # missing cells are null in arrays and omitted in objects. The result is an

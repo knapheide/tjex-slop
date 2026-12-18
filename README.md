@@ -101,6 +101,8 @@ cargo install --path .
 | `w` | copy_cell_content | Copy content of the current cell to clipboard. If content is a string, copy the plain value, not the json representation.  |
 | `E` | expand_row | Expand the selected row |
 | `e` | expand_col | Expand the selected column |
+| `A` | expand_all_rows | Expand all rows by one level |
+| `a` | expand_all_cols | Expand all columns by one level |
 | `K` | delete_row | Delete the selected row |
 | `k` | delete_col | Delete the selected column |
 | `m` | select_col | Enter the selected column |
