@@ -19,6 +19,15 @@ def expand($key; $prefix):
 def expand($key):
   expand($key; $key);
 
+# Remove the key $k. Objects are rebuilt with with_entries, which keeps the
+# order of the remaining keys (jaq's del can reorder them); anything else,
+# e.g. arrays, uses del.
+def delkey($k):
+  if type == "object"
+  then with_entries(select(.key != $k))
+  else del(.[$k])
+  end;
+
 # Transpose the data: .[r][c] becomes .[c][r]. The columns are the keys of the
 # rows that are arrays or objects. Each new row has the type of the input;
 # missing cells are null in arrays and omitted in objects. The result is an
