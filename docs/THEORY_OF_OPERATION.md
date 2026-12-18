@@ -31,7 +31,7 @@ This has three consequences that shape the whole design:
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
-| `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel`. |
+| `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -244,6 +244,12 @@ If the output is a single string, it is shown as plain text instead: unquoted an
 `toggle_active` switches between the prompt and whichever of the two is shown.
 Opening the raw view from the prompt waits for the run like `toggle_active` and is refused if the latest run has no output.
 
+**Cursor and enter.** The raw view has a line cursor, drawn in reverse video over the line's text (not its indentation) while the raw view has the focus.
+Up/down and the page keys move it, and the view scrolls to keep it on screen; left/right only scroll horizontally.
+`enter` (`⏎`) works like the table's `enter_cell`: `RawDoc::path_at` finds the keys from the root to the value on the cursor line, which `keys_to_selector` and `append_selector` turn into a selector appended to the prompt, e.g. `.list[11].long`.
+The first and last line of an array or object select that array or object; the root line and a plain string select nothing, and `enter` does nothing there.
+`path_at` walks down from the root by the same line counts as `lines`.
+
 **Lines on demand.** Outputs can be large, so the lines are never all built.
 `RawDoc::new` runs in the jq worker and records, for every array and object in pre-order, its number of lines and the number of containers in its subtree (for a string: the offsets of the line starts).
 `RawDoc::lines(start, count)` walks down from the root, skipping whole subtrees by their line count, and formats only the requested lines.
@@ -253,8 +259,8 @@ A redraw therefore costs at most a scan over the siblings on the path to the fir
 **Safety.** Text in the raw view comes straight from the data, so control characters are drawn visibly (`^[`, `^?`, `<U+009B>`) and tabs are expanded; nothing from the data reaches the terminal as an escape sequence.
 `copy_content` (`M-w`) copies the unsanitized text.
 
-**Scroll memory.** Like the table's cursor (§7), the scroll offset is remembered per filter in `raw_view_history`, independently of whether the raw view is open.
-Changing the filter while it is open (e.g. `ESC`) shows the new output at that filter's remembered position.
+**Scroll memory.** Like the table's cursor (§7), the scroll offset and cursor (`RawViewState`) are remembered per filter in `raw_view_history`, independently of whether the raw view is open.
+Changing the filter while it is open (e.g. `ESC`) shows the new output at that filter's remembered position and cursor.
 Scrolling right stops once the widest visible line fits; the horizontal offset is otherwise left alone so that scrolling past short lines doesn't reset it.
 
 ## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
@@ -297,7 +303,7 @@ This keeps config files from the Python version valid.
    In the prompt, an unbound printable character is inserted.
 2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view).
 
-This is why `⏎` means "enter cell" in the table but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
+This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
 
 Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status` messages are shown in the status line rather than aborting.
 

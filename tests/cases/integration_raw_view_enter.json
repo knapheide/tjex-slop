@@ -1,0 +1,350 @@
+{
+  "description": "Enter in the raw view appends the selector of the value under the cursor to the prompt, like in the table.\nThe first and last line of an array or object select it; the root line selects nothing.\nThe raw view stays open, and ESC returns to the previous filter with its cursor, so Enter selects the same value again.",
+  "screen_shape": [
+    12,
+    30
+  ],
+  "inputs": [
+    [
+      {
+        "list": [
+          1,
+          {
+            "long": "x"
+          }
+        ],
+        "obj": {
+          "k": null
+        }
+      }
+    ]
+  ],
+  "commands": [
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VVVV     k    0 1             ",
+        "list […]      1 {…}           ",
+        "obj  {…} null                 ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        ">                             ",
+        "                              "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"list\": [                   ",
+        "    1,                        ",
+        "    {                         ",
+        "      \"long\": \"x\"             ",
+        "    }                         ",
+        "  ],                          ",
+        "  \"obj\": {                    ",
+        "    \"k\": null                 ",
+        "                              ",
+        ">                             ",
+        "                        1-9/11"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"long\": \"x\"                 ",
+        "}                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .list[1]                    ",
+        "                         1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "x                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .list[1].long               ",
+        "                         1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"long\": \"x\"                 ",
+        "}                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .list[1]                    ",
+        "                         1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "x                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .list[1].long               ",
+        "                         1-1/1"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"long\": \"x\"                 ",
+        "}                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .list[1]                    ",
+        "                         1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"list\": [                   ",
+        "    1,                        ",
+        "    {                         ",
+        "      \"long\": \"x\"             ",
+        "    }                         ",
+        "  ],                          ",
+        "  \"obj\": {                    ",
+        "    \"k\": null                 ",
+        "                              ",
+        ">                             ",
+        "                        1-9/11"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"long\": \"x\"                 ",
+        "}                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .list[1]                    ",
+        "                         1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"list\": [                   ",
+        "    1,                        ",
+        "    {                         ",
+        "      \"long\": \"x\"             ",
+        "    }                         ",
+        "  ],                          ",
+        "  \"obj\": {                    ",
+        "    \"k\": null                 ",
+        "                              ",
+        ">                             ",
+        "                        1-9/11"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "KEY_DOWN"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"k\": null                   ",
+        "}                             ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "                              ",
+        "> .obj                        ",
+        "                         1-3/3"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "ESC"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "  \"list\": [                   ",
+        "    1,                        ",
+        "    {                         ",
+        "      \"long\": \"x\"             ",
+        "    }                         ",
+        "  ],                          ",
+        "  \"obj\": {                    ",
+        "    \"k\": null                 ",
+        "  }                           ",
+        "                              ",
+        ">                             ",
+        "                       2-10/11"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-<"
+    },
+    {
+      "op": "input",
+      "key": "\n"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "{                             ",
+        "  \"list\": [                   ",
+        "    1,                        ",
+        "    {                         ",
+        "      \"long\": \"x\"             ",
+        "    }                         ",
+        "  ],                          ",
+        "  \"obj\": {                    ",
+        "    \"k\": null                 ",
+        "                              ",
+        ">                             ",
+        "                        1-9/11"
+      ]
+    }
+  ]
+}

@@ -17,7 +17,7 @@ use crate::json::{dumps, dumps_str};
 use crate::json_table::TableKey;
 use crate::log;
 use crate::point::Point;
-use crate::raw_view::{RawViewAction, RawViewPanel, raw_view_bindings};
+use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
 use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
@@ -146,8 +146,8 @@ pub struct Tjex {
     prompt_other: Active,
     /// The filter whose output is shown in the raw view.
     raw_view_command: String,
-    /// Scroll position of the raw view per filter.
-    raw_view_history: HashMap<String, Point>,
+    /// Scroll position and cursor of the raw view per filter.
+    raw_view_history: HashMap<String, RawViewState>,
     prompt_head: TextPanel,
     prompt: TextEditPanel,
     status: TextPanel,
@@ -269,13 +269,14 @@ impl Tjex {
         self.set_status(&message);
         if let (Some(doc), Some(command)) = (doc, self.jq.command.clone()) {
             let previous = std::mem::replace(&mut self.raw_view_command, command.clone());
-            self.raw_view_history.insert(previous, self.raw_view.offset);
-            let offset = self
+            self.raw_view_history
+                .insert(previous, self.raw_view.state());
+            let state = self
                 .raw_view_history
                 .get(&command)
                 .copied()
                 .unwrap_or_default();
-            self.raw_view.update(doc, offset);
+            self.raw_view.update(doc, state);
         }
         if let (Some(table), Some(command)) = (table, self.jq.command.clone()) {
             self.table_cursor_history.insert(
@@ -293,6 +294,7 @@ impl Tjex {
         self.active = active;
         self.table.active = active == Active::Table;
         self.prompt.active = active == Active::Prompt;
+        self.raw_view.active = active == Active::RawView;
     }
 
     fn prompt_append(&mut self, command: &str, cursor: Option<TableState>) {
@@ -511,6 +513,15 @@ impl Tjex {
                 if let Some(doc) = &self.raw_view.doc {
                     self.config.do_copy(&doc.text())?;
                     return Ok(Some(Event::Status("Copied.".to_string())));
+                }
+            }
+            RawViewAction::Enter => {
+                let path = self.raw_view.selected_path();
+                if !path.is_empty() {
+                    let keys: Vec<&TableKey> = path.iter().collect();
+                    let selector = keys_to_selector(&keys);
+                    self.prompt
+                        .set_content(&append_selector(&self.prompt.content(), &selector));
                 }
             }
             _ => unreachable!("handled by RawViewPanel::do_action"),

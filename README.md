@@ -122,6 +122,7 @@ cargo install --path .
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
+| `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
 
 ## Configuration
