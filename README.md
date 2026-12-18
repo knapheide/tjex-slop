@@ -19,9 +19,8 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 `M-o` switches between the table panel and the jq prompt.
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
-`<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json
-(or as plain text, if it is a single string).
-When you are done, exit with `C-g`.
+`<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
+When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
 
@@ -50,8 +49,7 @@ cargo install --path .
 
 Filters built by tjex can use its builtins, e.g. `expand("a")` from the expand hotkeys.
 They live in the jq module [`jq/tjex.jq`](jq/tjex.jq), which works with jq, jaq and gojq.
-tjex keeps an up-to-date copy in `~/.local/share/tjex/tjex.jq` (or `$XDG_DATA_HOME/tjex/tjex.jq`),
-so linking that into jq's module directory makes it available everywhere and keeps it in sync with tjex:
+tjex keeps an up-to-date copy in `~/.local/share/tjex/tjex.jq` (or `$XDG_DATA_HOME/tjex/tjex.jq`), so linking that into jq's module directory makes it available everywhere and keeps it in sync with tjex:
 
 ```shell
 mkdir -p ~/.jq && ln -sf ~/.local/share/tjex/tjex.jq ~/.jq/tjex.jq
@@ -61,14 +59,12 @@ mkdir -p ~/.jq && ln -sf ~/.local/share/tjex/tjex.jq ~/.jq/tjex.jq
 jq 'include "tjex"; expand("a")' example.json
 ```
 
-This needs `~/.jq` to be a directory. If you use `~/.jq` as a file instead, pass the directory explicitly:
-`jq -L ~/.local/share/tjex 'include "tjex"; …'`.
+This needs `~/.jq` to be a directory.
+If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
 `tjex --print-module` prints the module, if you would rather keep your own copy.
 
-**For packagers:** please install `jq/tjex.jq` alongside the binary as `<prefix>/lib/jq/tjex.jq` and `<prefix>/lib/gojq/tjex.jq`
-(or just `<prefix>/lib/tjex.jq`).
-jq, jaq and gojq search there by default (relative to their own binary),
-so `include "tjex";` works without any setup if they share the prefix.
+**For packagers:** please install `jq/tjex.jq` alongside the binary as `<prefix>/lib/jq/tjex.jq` and `<prefix>/lib/gojq/tjex.jq` (or just `<prefix>/lib/tjex.jq`).
+jq, jaq and gojq search there by default (relative to their own binary), so `include "tjex";` works without any setup if they share the prefix.
 tjex itself does not depend on that file.
 
 ## Hotkeys
@@ -76,12 +72,12 @@ tjex itself does not depend on that file.
 ### Global
 | Key | Function | Description |
 | --- | --- | --- |
-| `C-g` <br> `C-d` | quit |  |
-| `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table |
+| `C-q` <br> `q` | quit |  |
+| `M-o` <br> `C-o` | toggle_active | Toggle active panel between prompt and table (or raw view, if open) |
 | `C-_` <br> `ESC` | undo |  |
 | `M-_` | redo |  |
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
-| `g` <br> `\n` | reload | Re-run the current filter. |
+| `g` <br> `\n` <br> `C-g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
 
 ### In Prompt
@@ -126,6 +122,8 @@ tjex itself does not depend on that file.
 | `w` | copy_cell_content | Copy content of the current cell to clipboard. If content is a string, copy the plain value, not the json representation.  |
 | `E` | expand_row | Expand the selected row |
 | `e` | expand_col | Expand the selected column |
+| `A` | expand_all_rows | Expand all rows by one level |
+| `a` | expand_all_cols | Expand all columns by one level |
 | `K` | delete_row | Delete the selected row |
 | `k` | delete_col | Delete the selected column |
 | `m` | select_col | Enter the selected column |
@@ -133,6 +131,7 @@ tjex itself does not depend on that file.
 | `x` | hex_signed | Toggle: display integers as sign + 0x + absolute value in hexadecimal |
 | `X` | hex_twos_complement | Toggle: display integers as 0x + two's complement in hexadecimal, sign-extended to a common width per column.  |
 | `t` | transpose | Toggle: show the rows as columns and the columns as rows. Remembered per jq filter. The filter is not changed, and row and column actions still act on the rows and columns of the data.  |
+| `T` | transpose_data | Transpose the data by appending transp to the jq prompt: .[r][c] becomes .[c][r]. Missing cells become null in arrays.  |
 | `h` | highlight_cross | Toggle: highlight the row and column of the selected cell with the background color highlight_background.  |
 
 ### In Raw View
@@ -147,6 +146,7 @@ tjex itself does not depend on that file.
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
+| `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
 
 ## Configuration
@@ -158,8 +158,7 @@ An example configuration is automatically created when tjex is run for the first
 
 Key bindings can be customized as illustrated in the example configuration.
 
-Key names follow the curses library's `keyname` function
-(e.g. `KEY_UP`, `KEY_NPAGE`, `kRIT5` for `C-<right>`, `M-f` for `Alt+f`).
+Key names follow the curses library's `keyname` function (e.g. `KEY_UP`, `KEY_NPAGE`, `kRIT5` for `C-<right>`, `M-f` for `Alt+f`).
 To find the name of a key, press it in tjex and watch the log output:
 
 ```shell
@@ -178,16 +177,13 @@ cargo test
 ```
 
 The integration tests in `tests/cases` replay key presses and compare the resulting screen contents.
-Cases that need jaq or gojq are skipped if those are not installed
-(set `TJEX_REQUIRE_ALL_JQS=1` to fail instead).
-To update the expected screens, run `TJEX_UPDATE_CASES=1 cargo test --test integration_test`
-(optionally with `TJEX_UPDATE_PATTERN=<regex>` to select cases).
+Cases that need jaq or gojq are skipped if those are not installed (set `TJEX_REQUIRE_ALL_JQS=1` to fail instead).
+To update the expected screens, run `TJEX_UPDATE_CASES=1 cargo test --test integration_test` (optionally with `TJEX_UPDATE_PATTERN=<regex>` to select cases).
 The hotkey tables above are checked by `cargo test` as well; regenerate them with `TJEX_UPDATE_README=1 cargo test --test readme`.
 
 ## Alternatives
 
-* [jless](https://github.com/PaulJuliusMartinez/jless)
-  is a command-line json viewer that basically displays the indented and syntax-highlighted json file.
+* [jless](https://github.com/PaulJuliusMartinez/jless) is a command-line json viewer that basically displays the indented and syntax-highlighted json file.
   To get a better overview of the structure, individual objects and arrays can be collapsed or expanded.
 * [jnv](https://github.com/ynqa/jnv) provides an interactive jq prompt together with a jless-style viewer.
   However, the prompt is not updated when browsing through the viewer.

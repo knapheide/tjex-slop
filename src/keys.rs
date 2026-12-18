@@ -8,6 +8,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 /// Human readable names for keys that are otherwise hard to write down.
 pub const KEY_ALIASES: &[(&str, &str)] = &[
     ("C-g", "\x07"),
+    ("C-q", "\x11"),
     ("C-d", "\x04"),
     ("C-o", "\x0f"),
     ("C-_", "\x1f"),

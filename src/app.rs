@@ -17,7 +17,7 @@ use crate::json::{dumps, dumps_str};
 use crate::json_table::TableKey;
 use crate::log;
 use crate::point::Point;
-use crate::raw_view::{RawViewAction, RawViewPanel, raw_view_bindings};
+use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
 use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
@@ -53,11 +53,11 @@ pub enum GlobalAction {
 pub fn global_bindings() -> KeyBindings<GlobalAction> {
     use GlobalAction::*;
     let mut b = KeyBindings::default();
-    b.add(&["C-g", "C-d"], "quit", None, Quit);
+    b.add(&["C-q", "q"], "quit", None, Quit);
     b.add(
         &["M-o", "C-o"],
         "toggle_active",
-        Some("Toggle active panel between prompt and table"),
+        Some("Toggle active panel between prompt and table (or raw view, if open)"),
         ToggleActive,
     );
     b.add(&["C-_", "ESC"], "undo", None, Undo);
@@ -69,7 +69,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         AddToHistory,
     );
     b.add(
-        &["g", "\n"],
+        &["g", "\n", "C-g"],
         "reload",
         Some("Re-run the current filter."),
         Reload,
@@ -141,12 +141,13 @@ pub struct Tjex {
     screen_size: Point,
     table: TablePanel,
     raw_view: RawViewPanel,
-    /// The panel to return to when the raw view is closed.
-    raw_view_return: Active,
+    /// What the main area shows, and so what `toggle_active` switches to from the prompt:
+    /// the table or the raw view.
+    prompt_other: Active,
     /// The filter whose output is shown in the raw view.
     raw_view_command: String,
-    /// Scroll position of the raw view per filter.
-    raw_view_history: HashMap<String, Point>,
+    /// Scroll position and cursor of the raw view per filter.
+    raw_view_history: HashMap<String, RawViewState>,
     prompt_head: TextPanel,
     prompt: TextEditPanel,
     status: TextPanel,
@@ -173,7 +174,7 @@ impl Tjex {
             ),
             table: TablePanel::new(config.max_cell_width),
             raw_view: RawViewPanel::default(),
-            raw_view_return: Active::Table,
+            prompt_other: Active::Table,
             raw_view_command: command.to_string(),
             raw_view_history: HashMap::new(),
             config,
@@ -273,13 +274,14 @@ impl Tjex {
         self.set_status(&message);
         if let (Some(doc), Some(command)) = (doc, self.jq.command.clone()) {
             let previous = std::mem::replace(&mut self.raw_view_command, command.clone());
-            self.raw_view_history.insert(previous, self.raw_view.offset);
-            let offset = self
+            self.raw_view_history
+                .insert(previous, self.raw_view.state());
+            let state = self
                 .raw_view_history
                 .get(&command)
                 .copied()
                 .unwrap_or_default();
-            self.raw_view.update(doc, offset);
+            self.raw_view.update(doc, state);
         }
         if let (Some(table), Some(command)) = (table, self.jq.command.clone()) {
             self.table_cursor_history.insert(
@@ -297,6 +299,7 @@ impl Tjex {
         self.active = active;
         self.table.active = active == Active::Table;
         self.prompt.active = active == Active::Prompt;
+        self.raw_view.active = active == Active::RawView;
     }
 
     fn prompt_append(&mut self, command: &str, cursor: Option<TableState>) {
@@ -353,23 +356,30 @@ impl Tjex {
     fn do_global(&mut self, action: GlobalAction) -> Result<Option<Event>> {
         match action {
             GlobalAction::Quit => return Ok(Some(Event::Quit)),
-            GlobalAction::ToggleActive => {
-                if self.active == Active::RawView {
-                    self.set_active(self.raw_view_return);
+            GlobalAction::ToggleActive => match self.active {
+                Active::Table | Active::RawView => {
+                    self.prompt_other = self.active;
+                    self.set_active(Active::Prompt);
                 }
-                if self.active == Active::Prompt {
+                Active::Prompt => {
                     self.update_jq_status(true);
+                    let status = &self.jq.latest_status;
+                    if self.prompt_other == Active::RawView {
+                        if status.has_doc && self.raw_view.doc.is_some() {
+                            self.set_active(Active::RawView);
+                        }
+                    } else if status.has_table {
+                        self.set_active(Active::Table);
+                    }
                 }
-                if self.active != Active::Prompt || self.jq.latest_status.has_table {
-                    self.set_active(match self.active {
-                        Active::Table => Active::Prompt,
-                        Active::Prompt | Active::RawView => Active::Table,
-                    });
-                }
-            }
+            },
             GlobalAction::ToggleRawView => {
-                if self.active == Active::RawView {
-                    self.set_active(self.raw_view_return);
+                // Swap table and raw view in the main area; the prompt keeps the focus.
+                if self.shows_raw_view() {
+                    self.prompt_other = Active::Table;
+                    if self.active == Active::RawView {
+                        self.set_active(Active::Table);
+                    }
                     return Ok(None);
                 }
                 if self.active == Active::Prompt {
@@ -379,8 +389,10 @@ impl Tjex {
                     }
                 }
                 if self.raw_view.doc.is_some() {
-                    self.raw_view_return = self.active;
-                    self.set_active(Active::RawView);
+                    self.prompt_other = Active::RawView;
+                    if self.active == Active::Table {
+                        self.set_active(Active::RawView);
+                    }
                 }
             }
             GlobalAction::Undo => self.prompt.undo(),
@@ -446,22 +458,22 @@ impl Tjex {
                 );
                 self.prompt_append(&filter, Some(self.table.state()));
             }
+            ExpandAllRows => {
+                self.prompt_append("expand_all", Some(self.table.state()));
+            }
+            ExpandAllCols => {
+                self.prompt_append("map_values(expand_all)", Some(self.table.state()));
+            }
             DeleteRow => {
                 let key = self.table.row_key()?;
-                if *key == TableKey::Undefined {
-                    return Err(not_iterable());
-                }
-                let filter = format!("del({})", standalone_selector(&key_to_selector(key)));
+                let filter = format!("delkey({})", key_json(key).ok_or_else(not_iterable)?);
                 self.prompt_append(&filter, Some(self.table.state()));
             }
             DeleteCol => {
                 let key = self.table.col_key()?;
-                if *key == TableKey::Undefined {
-                    return Err(not_iterable());
-                }
                 let filter = format!(
-                    "map_values(del({}))",
-                    standalone_selector(&key_to_selector(key))
+                    "map_values(delkey({}))",
+                    key_json(key).ok_or_else(not_iterable)?
                 );
                 self.prompt_append(&filter, Some(self.table.state()));
             }
@@ -486,6 +498,18 @@ impl Tjex {
                     self.prompt_append(&filter, Some(self.table.state().col_only()));
                 }
             }
+            TransposeData => {
+                // The data cell (r, c) moves to (c, r). Column 0 holds the
+                // row summaries and is not data, so the indices shift by one.
+                let state = self.table.state();
+                let cursor = Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1);
+                let state = TableState {
+                    cursor,
+                    content_base: Point::ZERO,
+                    ..state
+                };
+                self.prompt_append("transp", Some(state));
+            }
             _ => unreachable!("handled by TablePanel::do_action"),
         }
         Ok(None)
@@ -500,6 +524,15 @@ impl Tjex {
                 if let Some(doc) = &self.raw_view.doc {
                     self.config.do_copy(&doc.text())?;
                     return Ok(Some(Event::Status("Copied.".to_string())));
+                }
+            }
+            RawViewAction::Enter => {
+                let path = self.raw_view.selected_path();
+                if !path.is_empty() {
+                    let keys: Vec<&TableKey> = path.iter().collect();
+                    let selector = keys_to_selector(&keys);
+                    self.prompt
+                        .set_content(&append_selector(&self.prompt.content(), &selector));
                 }
             }
             _ => unreachable!("handled by RawViewPanel::do_action"),
@@ -559,10 +592,18 @@ impl Tjex {
         Ok(false)
     }
 
+    /// Whether the raw view is shown in place of the table: when it is active, or when the
+    /// prompt was entered from it.
+    fn shows_raw_view(&self) -> bool {
+        self.active == Active::RawView
+            || (self.active == Active::Prompt && self.prompt_other == Active::RawView)
+    }
+
     fn draw(&mut self) {
+        let raw_view = self.shows_raw_view();
         let screen = &mut self.screen;
         screen.erase();
-        if self.active == Active::RawView {
+        if raw_view {
             self.raw_view.draw(screen);
         } else {
             self.table.draw(screen);
@@ -571,7 +612,7 @@ impl Tjex {
         self.prompt.draw(screen);
         self.status.draw(screen);
         self.status_detail.draw(screen);
-        if self.active == Active::RawView {
+        if raw_view {
             // Position indicator at the end of the status line.
             let (first, last, len) = self.raw_view.position();
             let text = format!(" {first}-{last}/{len}");

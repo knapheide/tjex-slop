@@ -43,7 +43,7 @@ impl Ui for TestUi {
             let Some(command) = self.commands.get_mut(self.index) else {
                 assert!(!self.done, "tjex did not quit");
                 self.done = true;
-                return Some(resolve_alias("C-g").to_string());
+                return Some(resolve_alias("C-q").to_string());
             };
             let timeout = || Duration::from_secs_f64(command["timeout"].as_f64().unwrap_or(0.0));
             match command["op"].as_str().unwrap() {
