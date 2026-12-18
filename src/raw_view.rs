@@ -15,8 +15,10 @@ use crate::json::{dumps, dumps_str};
 use crate::json_table::TableKey;
 use crate::point::Point;
 use crate::screen::{
-    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair,
+    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Color, Region, Screen,
+    color_pair,
 };
+use crate::search::{DEFAULT_SEARCH_BACKGROUND, Matcher, Searchable};
 
 const INDENT: usize = 2;
 const TAB_WIDTH: usize = 8;
@@ -435,6 +437,8 @@ pub enum RawViewAction {
     FirstCol,
     Enter,
     CopyContent,
+    SearchForward,
+    SearchBackward,
 }
 
 pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
@@ -474,6 +478,21 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
         ),
         CopyContent,
     );
+    b.add(
+        &["C-s", "/"],
+        "search_forward",
+        Some(
+            "Search forward for plain text, as you type.\n\
+             Upper and lower case match each other unless the text contains an uppercase letter.\n",
+        ),
+        SearchForward,
+    );
+    b.add(
+        &["C-r", "?"],
+        "search_backward",
+        Some("Search backward for plain text, as you type."),
+        SearchBackward,
+    );
     b
 }
 
@@ -484,8 +503,10 @@ pub struct RawViewState {
     pub cursor: i32,
 }
 
+/// Number of lines generated at a time while searching.
+const SEARCH_CHUNK: usize = 256;
+
 /// Scrollable view of a [`RawDoc`], with a line cursor.
-#[derive(Default)]
 pub struct RawViewPanel {
     pub doc: Option<Arc<RawDoc>>,
     /// Scroll offset (lines, characters).
@@ -494,7 +515,29 @@ pub struct RawViewPanel {
     pub cursor: i32,
     /// Whether the panel has the focus (and so draws the cursor).
     pub active: bool,
+    /// Background of the current search match.
+    pub search_background: Color,
+    /// Current search match: (line, character) and length.
+    search_match: Option<(Point, usize)>,
     region: Region,
+}
+
+impl Default for RawViewPanel {
+    fn default() -> Self {
+        RawViewPanel {
+            doc: None,
+            offset: Point::ZERO,
+            cursor: 0,
+            active: false,
+            search_background: DEFAULT_SEARCH_BACKGROUND,
+            search_match: None,
+            region: Region::default(),
+        }
+    }
+}
+
+fn line_text(line: &Line) -> String {
+    line.iter().map(|(s, _)| s.as_str()).collect()
 }
 
 fn line_width(line: &Line) -> i32 {
@@ -510,6 +553,12 @@ impl RawViewPanel {
     /// Show a new document, with the scroll offset and cursor of `state`.
     pub fn update(&mut self, doc: Arc<RawDoc>, state: RawViewState) {
         self.doc = Some(doc);
+        self.search_match = None;
+        self.set_state(state);
+    }
+
+    /// Go back to an earlier scroll offset and cursor.
+    pub fn set_state(&mut self, state: RawViewState) {
         self.offset = state.offset;
         self.cursor = state.cursor;
         self.clamp();
@@ -603,6 +652,14 @@ impl RawViewPanel {
             let width = (line_width(line) - indent).max(1);
             region.chgat(screen, Point::new(y, indent), width, A_REVERSE);
         }
+        if let Some((p, len)) = self.search_match {
+            region.highlight(
+                screen,
+                Point::new(p.y - self.offset.y, p.x),
+                len as i32,
+                self.search_background,
+            );
+        }
     }
 
     /// Perform a scrolling action. Returns `false` if `action` is not
@@ -626,10 +683,82 @@ impl RawViewPanel {
                 self.cursor -= page;
             }
             FirstCol => self.offset.x = 0,
-            Enter | CopyContent => return false,
+            Enter | CopyContent | SearchForward | SearchBackward => return false,
         }
         self.clamp();
         true
+    }
+}
+
+/// Search positions are (line, character) of the text as shown.
+impl Searchable for RawViewPanel {
+    fn search(&self, matcher: &Matcher, from: Point, forward: bool) -> Option<Point> {
+        let doc = self.doc.as_ref()?;
+        let len = doc.len() as i64;
+        let (mut y, x) = (from.y as i64, from.x as i64);
+        if forward {
+            let mut start = if y < 0 { 0 } else { x.max(0) as usize };
+            y = y.max(0);
+            while y < len {
+                for (i, line) in doc.lines(y as usize, SEARCH_CHUNK).iter().enumerate() {
+                    if let Some(x) = matcher.find(&line_text(line), start) {
+                        return Some(Point::new((y + i as i64) as i32, x as i32));
+                    }
+                    start = 0;
+                }
+                y += SEARCH_CHUNK as i64;
+            }
+        } else {
+            let mut to = if y >= len { usize::MAX } else { x as usize };
+            if y >= len {
+                y = len - 1;
+            } else if x < 0 {
+                y -= 1;
+                to = usize::MAX;
+            }
+            while y >= 0 {
+                let first = (y + 1 - SEARCH_CHUNK as i64).max(0);
+                let lines = doc.lines(first as usize, (y + 1 - first) as usize);
+                for (i, line) in lines.iter().enumerate().rev() {
+                    if let Some(x) = matcher.rfind(&line_text(line), to) {
+                        return Some(Point::new((first + i as i64) as i32, x as i32));
+                    }
+                    to = usize::MAX;
+                }
+                y = first - 1;
+            }
+        }
+        None
+    }
+
+    fn search_origin(&self, forward: bool) -> Point {
+        Point::new(self.cursor, if forward { 0 } else { i32::MAX })
+    }
+
+    fn search_bound(&self, forward: bool) -> Point {
+        if forward {
+            Point::ZERO
+        } else {
+            Point::new(self.len() - 1, i32::MAX)
+        }
+    }
+
+    fn show_match(&mut self, m: Option<(Point, usize)>) {
+        self.search_match = m;
+        let Some((p, len)) = m else {
+            return;
+        };
+        self.cursor = p.y;
+        // Scroll horizontally as little as possible to show the match.
+        let width = self.region.width().max(1);
+        let end = p.x + len as i32;
+        if end > self.offset.x + width {
+            self.offset.x = end - width;
+        }
+        if p.x < self.offset.x {
+            self.offset.x = p.x;
+        }
+        self.clamp();
     }
 }
 

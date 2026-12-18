@@ -18,7 +18,8 @@ use crate::json_table::TableKey;
 use crate::log;
 use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
-use crate::screen::{A_DIM, Region, Screen};
+use crate::screen::{A_DIM, A_NORMAL, Region, Screen};
+use crate::search::{ISearch, SearchAction, Searchable, search_bindings};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
 use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
 
@@ -94,12 +95,13 @@ pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
         ("prompt", prompt_bindings().info()),
         ("table", table_bindings().info()),
         ("raw_view", raw_view_bindings().info()),
+        ("search", search_bindings().info()),
     ]
 }
 
 /// The hotkey tables as included in the README.
 pub fn hotkey_table() -> String {
-    let [global, prompt, table, raw_view]: [_; 4] = default_bindings_info()
+    let [global, prompt, table, raw_view, search]: [_; 5] = default_bindings_info()
         .into_iter()
         .map(|(_, info)| info)
         .collect::<Vec<_>>()
@@ -110,6 +112,7 @@ pub fn hotkey_table() -> String {
         ("In Prompt", prompt),
         ("In Table", table),
         ("In Raw View", raw_view),
+        ("While Searching", search),
     ])
 }
 
@@ -131,6 +134,32 @@ enum Active {
     Table,
     Prompt,
     RawView,
+}
+
+/// Where the cursor was when a search started, to go back there if it is
+/// cancelled.
+#[derive(Clone, Copy, Debug)]
+enum SearchOrigin {
+    Table(TableState),
+    RawView(RawViewState),
+}
+
+/// A running search in the table or the raw view (whichever is active).
+struct ActiveSearch {
+    isearch: ISearch,
+    origin: SearchOrigin,
+}
+
+/// The panel that is searched while `active` is active.
+fn search_panel<'a>(
+    active: Active,
+    table: &'a mut TablePanel,
+    raw_view: &'a mut RawViewPanel,
+) -> &'a mut dyn Searchable {
+    match active {
+        Active::RawView => raw_view,
+        _ => table,
+    }
 }
 
 pub struct Tjex {
@@ -161,6 +190,10 @@ pub struct Tjex {
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
     raw_view_bindings: KeyBindings<RawViewAction>,
+    search_bindings: KeyBindings<SearchAction>,
+    search: Option<ActiveSearch>,
+    /// The search string of the last search, for searching again.
+    last_search: String,
 }
 
 impl Tjex {
@@ -196,8 +229,13 @@ impl Tjex {
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
             raw_view_bindings: raw_view_bindings(),
+            search_bindings: search_bindings(),
+            search: None,
+            last_search: String::new(),
         };
         tjex.table.highlight_background = tjex.config.highlight_background;
+        tjex.table.search_background = tjex.config.search_background;
+        tjex.raw_view.search_background = tjex.config.search_background;
         tjex.apply_config_bindings()?;
         Ok(tjex)
     }
@@ -210,6 +248,7 @@ impl Tjex {
                     "prompt" => self.prompt_bindings.bind(key, function),
                     "table" => self.table_bindings.bind(key, function),
                     "raw_view" => self.raw_view_bindings.bind(key, function),
+                    "search" => self.search_bindings.bind(key, function),
                     _ => Err(format!("Unknown panel {panel:?}")),
                 };
                 result.map_err(|e| TjexError::new(format!("bindings.{panel}: {e}")))?;
@@ -267,6 +306,10 @@ impl Tjex {
             return changed;
         }
         self.set_status(&message);
+        if doc.is_some() || table.is_some() {
+            // The panels forget their search match when they get new content.
+            self.end_search(false);
+        }
         if let (Some(doc), Some(command)) = (doc, self.jq.command.clone()) {
             let previous = std::mem::replace(&mut self.raw_view_command, command.clone());
             self.raw_view_history
@@ -493,6 +536,7 @@ impl Tjex {
                     self.prompt_append(&filter, Some(self.table.state().col_only()));
                 }
             }
+            SearchForward | SearchBackward => self.start_search(action == SearchForward),
             TransposeData => {
                 // The data cell (r, c) moves to (c, r). Column 0 holds the
                 // row summaries and is not data, so the indices shift by one.
@@ -530,9 +574,80 @@ impl Tjex {
                         .set_content(&append_selector(&self.prompt.content(), &selector));
                 }
             }
+            RawViewAction::SearchForward | RawViewAction::SearchBackward => {
+                self.start_search(action == RawViewAction::SearchForward)
+            }
             _ => unreachable!("handled by RawViewPanel::do_action"),
         }
         Ok(None)
+    }
+
+    fn start_search(&mut self, forward: bool) {
+        let origin = match self.active {
+            Active::RawView => SearchOrigin::RawView(self.raw_view.state()),
+            _ => SearchOrigin::Table(self.table.state()),
+        };
+        let panel = search_panel(self.active, &mut self.table, &mut self.raw_view);
+        self.search = Some(ActiveSearch {
+            isearch: ISearch::new(panel, forward),
+            origin,
+        });
+    }
+
+    /// End the running search, if any. With `restore`, move the cursor back to
+    /// where the search started.
+    fn end_search(&mut self, restore: bool) {
+        let Some(search) = self.search.take() else {
+            return;
+        };
+        if !search.isearch.query().is_empty() {
+            self.last_search = search.isearch.query().to_string();
+        }
+        search_panel(self.active, &mut self.table, &mut self.raw_view).show_match(None);
+        if restore {
+            match search.origin {
+                SearchOrigin::Table(state) => self.table.set_state(state),
+                SearchOrigin::RawView(state) => self.raw_view.set_state(state),
+            }
+        }
+    }
+
+    /// Let a running search handle a key press. Returns the key if it ends
+    /// the search and should be handled as usual.
+    fn search_handle_key(&mut self, key: String) -> Option<String> {
+        let Some(search) = self.search.as_mut() else {
+            return Some(key);
+        };
+        if key == "KEY_RESIZE" {
+            return Some(key);
+        }
+        let isearch = &mut search.isearch;
+        let panel = search_panel(self.active, &mut self.table, &mut self.raw_view);
+        match self.search_bindings.get(&key) {
+            Some(SearchAction::Next) => isearch.repeat(panel, true, &self.last_search),
+            Some(SearchAction::Prev) => isearch.repeat(panel, false, &self.last_search),
+            Some(SearchAction::DeleteChar) => {
+                isearch.delete_char(panel);
+            }
+            Some(SearchAction::Accept) => self.end_search(false),
+            Some(SearchAction::Cancel) => {
+                if !isearch.remove_failing(panel) {
+                    self.end_search(true);
+                }
+            }
+            None => {
+                let mut chars = key.chars();
+                match (chars.next(), chars.next()) {
+                    (Some(c), None) if !c.is_control() => isearch.type_char(panel, c),
+                    _ => {
+                        // Any other key ends the search and does what it usually does.
+                        self.end_search(false);
+                        return Some(key);
+                    }
+                }
+            }
+        }
+        None
     }
 
     /// Let the active panel handle a key press.
@@ -568,6 +683,9 @@ impl Tjex {
 
     /// Handle a key press. Returns true if tjex should quit.
     fn handle_key(&mut self, key: String) -> Result<bool> {
+        let Some(key) = self.search_handle_key(key) else {
+            return Ok(false);
+        };
         let Some(event) = self.panel_handle_key(key)? else {
             return Ok(false);
         };
@@ -607,12 +725,25 @@ impl Tjex {
         self.prompt.draw(screen);
         self.status.draw(screen);
         self.status_detail.draw(screen);
+        let size = self.screen_size;
+        // Width of the search prompt, which the position indicator must not cover.
+        let mut prompt_width = 0;
+        if let Some(search) = &self.search {
+            let prompt = search.isearch.prompt();
+            prompt_width = prompt.chars().count() as i32;
+            let width = size.x.max(0) as usize;
+            let text = format!("{prompt:<width$}");
+            let region = Region::new(Point::new(size.y - 1, 0), Point::new(1, size.x));
+            region.putstr(screen, Point::ZERO, &text, A_NORMAL);
+        }
         if raw_view {
             // Position indicator at the end of the status line.
             let (first, last, len) = self.raw_view.position();
             let text = format!(" {first}-{last}/{len}");
             let width = text.chars().count() as i32;
-            let size = self.screen_size;
+            if prompt_width + width > size.x {
+                return;
+            }
             let region = Region::new(
                 Point::new(size.y - 1, (size.x - width).max(0)),
                 Point::new(1, width),

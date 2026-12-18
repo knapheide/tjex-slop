@@ -32,6 +32,7 @@ This has three consequences that shape the whole design:
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
 | `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
+| `search.rs` | Emacs-style incremental search (`ISearch`, `Matcher`) over any panel that implements `Searchable` (table and raw view), and the search key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -265,6 +266,28 @@ A redraw therefore costs at most a scan over the siblings on the path to the fir
 Changing the filter while it is open (e.g. `ESC`) shows the new output at that filter's remembered position and cursor.
 Scrolling right stops once the widest visible line fits; the horizontal offset is otherwise left alone so that scrolling past short lines doesn't reset it.
 
+## 8a. Search (`search.rs`)
+
+`C-s` / `/` and `C-r` / `?` start an incremental search in the table or the raw view, like Emacs' isearch.
+`Tjex::search` holds the running search and where the cursor was (`SearchOrigin`), so that cancelling can go back there.
+
+**Panels.** A `Searchable` panel finds the first match from a position, without wrapping, and shows a match (moves its cursor there and highlights it with `search_background`).
+Positions are `Point`s numbered row by row, so that `x` out of range of row `y` continues in the next or previous row and `p ± (0, 1)` is the next or previous position:
+in the table, cells on screen with `-1` for the headers (the column headers are row `-1`, the row headers column `-1`), so a transposed table is searched as it is shown;
+in the raw view, (line, character) of the sanitized text, generated in chunks of `SEARCH_CHUNK` lines so that a search doesn't format the whole document at once.
+A table cell matches by its full, untruncated text (`JsonCellFormatter::search_text`): integers as shown (decimal or hex), other numbers as in json.
+
+**Steps.** `ISearch` keeps a stack of steps (search string, direction, match, failing, wrapped).
+Typing a character searches from the current match (so it stays if it still matches), `C-s` / `C-r` from the position after / before it, or, after a failing search in the same direction, from the start / end (wrapped).
+Backspace pops one step, which undoes a character or a jump; `C-g` first pops the failing steps and only then cancels.
+`C-s` with an empty search string searches for `last_search` again.
+Matching ignores case unless the search string has an uppercase letter.
+
+**Keys.** While a search runs, `search_handle_key` sees every key before the panels: search bindings first, then printable characters, which extend the search string.
+Any other key ends the search and is handled as usual, so e.g. `KEY_DOWN` moves on from the match right away.
+New jq output ends the search too, since the panels' content (and so the match) changes.
+The search prompt is drawn over the status line; the raw view's position indicator is left out while it would cover it.
+
 ## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
 
 `TextEditPanel` is a single-line editor over a `Vec<char>` with emacs bindings and horizontal scrolling.
@@ -301,6 +324,7 @@ This keeps config files from the Python version valid.
 
 **Dispatch** (`Tjex::handle_key`) is two-level:
 
+0. While a search is running, its bindings and typed characters come first (§8a).
 1. The active panel's bindings are consulted (prompt, table or raw view).
    In the prompt, an unbound printable character is inserted.
 2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view).
@@ -312,7 +336,7 @@ Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status`
 **Bindings as data.** `KeyBindings<A>` stores named functions (name, description, action enum value) and a key → function map.
 The same data drives: runtime dispatch, rebinding from `[bindings.<panel>]` in the config (by function name), the generated example config, and the README hotkey tables (`hotkey_table`).
 
-**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command`.
+**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command`, `highlight_background`, `search_background`.
 
 ## 12. External side effects
 

@@ -5,6 +5,7 @@ use crate::error::{Result, TjexError};
 use crate::json_table::{IntFormat, Table, TableKey};
 use crate::point::Point;
 use crate::screen::{A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Color, Region, Screen};
+use crate::search::{DEFAULT_SEARCH_BACKGROUND, Matcher, Searchable};
 
 /// Cursor position, scroll offset and orientation of a [`TablePanel`],
 /// remembered per jq filter.
@@ -90,6 +91,8 @@ pub enum TableAction {
     Transpose,
     TransposeData,
     HighlightCross,
+    SearchForward,
+    SearchBackward,
 }
 
 pub fn table_bindings() -> KeyBindings<TableAction> {
@@ -251,6 +254,21 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         ),
         HighlightCross,
     );
+    b.add(
+        &["C-s", "/"],
+        "search_forward",
+        Some(
+            "Search forward for plain text in the cells and headers, as you type.\n\
+             Upper and lower case match each other unless the text contains an uppercase letter.\n",
+        ),
+        SearchForward,
+    );
+    b.add(
+        &["C-r", "?"],
+        "search_backward",
+        Some("Search backward for plain text in the cells and headers, as you type."),
+        SearchBackward,
+    );
     b
 }
 
@@ -262,6 +280,10 @@ pub struct TablePanel {
     /// Highlight the cursor's row and column (`h`).
     pub highlight_cross: bool,
     pub highlight_background: Color,
+    /// Background of the current search match.
+    pub search_background: Color,
+    /// Current search match, in [`Searchable`] positions.
+    search_match: Option<Point>,
     pub table: Table,
     /// Start of each column, followed by the end of the last one.
     offsets: Vec<i32>,
@@ -287,6 +309,8 @@ impl TablePanel {
             int_format: IntFormat::Decimal,
             highlight_cross: false,
             highlight_background: Color::Ansi(236),
+            search_background: DEFAULT_SEARCH_BACKGROUND,
+            search_match: None,
             table: Table::default(),
             offsets: Vec::new(),
             content_offset: Point::new(1, 0),
@@ -327,6 +351,7 @@ impl TablePanel {
     /// Show a new (untransposed) table. Its orientation is taken from
     /// `state`; without a state it is not transposed.
     pub fn update(&mut self, table: Table, state: Option<TableState>) {
+        self.search_match = None;
         self.table = table;
         self.table.set_int_format(self.int_format);
         if state.is_some_and(|s| s.transposed) {
@@ -371,6 +396,13 @@ impl TablePanel {
             }
         }
         self.propagate_content_base();
+    }
+
+    /// Go back to an earlier cursor and scroll position of the same table.
+    pub fn set_state(&mut self, state: TableState) {
+        self.cursor = self.to_data(state.cursor);
+        self.content_region.offset = state.content_base;
+        self.clamp_cursor();
     }
 
     pub fn state(&self) -> TableState {
@@ -467,6 +499,34 @@ impl TablePanel {
                 table.col_formatters[x + 1].final_width(max_width),
                 A_REVERSE,
             );
+        }
+
+        if let Some(p) = self.search_match {
+            self.draw_search_match(screen, p);
+        }
+    }
+
+    fn draw_search_match(&self, screen: &mut Screen, p: Point) {
+        let max_width = self.max_cell_width();
+        let formatters = &self.table.col_formatters;
+        let color = self.search_background;
+        if p.x < 0 {
+            let width = formatters[0].final_width(max_width);
+            self.row_header_region
+                .highlight(screen, Point::new(p.y, 0), width, color);
+        } else {
+            let x = p.x as usize;
+            let (Some(&offset), Some(formatter)) = (self.offsets.get(x), formatters.get(x + 1))
+            else {
+                return;
+            };
+            let width = formatter.final_width(max_width);
+            let region = if p.y < 0 {
+                &self.col_header_region
+            } else {
+                &self.content_region
+            };
+            region.highlight(screen, Point::new(p.y.max(0), offset), width, color);
         }
     }
 
@@ -598,6 +658,7 @@ impl TablePanel {
                 self.relayout(Some(state));
             }
             HighlightCross => self.highlight_cross = !self.highlight_cross,
+            SearchForward | SearchBackward => return false,
             FullWidth => {
                 self.full_cell_width = !self.full_cell_width;
                 self.relayout(Some(self.state()));
@@ -623,5 +684,91 @@ impl TablePanel {
             _ => return false,
         }
         true
+    }
+}
+
+/// Search positions are cells on screen, with `-1` for the headers: the
+/// column headers are row `-1`, the row headers column `-1`. They are
+/// numbered row by row, so that a column out of range of a row continues
+/// in the next or previous row.
+impl TablePanel {
+    fn search_width(&self) -> i64 {
+        self.table.col_keys.len() as i64 + 1
+    }
+
+    fn search_index(&self, p: Point) -> i64 {
+        (p.y as i64 + 1) * self.search_width() + p.x as i64 + 1
+    }
+
+    fn search_point(&self, index: i64) -> Point {
+        let w = self.search_width();
+        Point::new((index / w - 1) as i32, (index % w - 1) as i32)
+    }
+
+    fn search_text(&self, p: Point) -> Option<String> {
+        let table = &self.table;
+        let formatters = &table.col_formatters;
+        match (p.y, p.x) {
+            (-1, -1) => None,
+            (-1, x) => {
+                Some(formatters[x as usize + 1].search_text(&table.col_headers[x as usize], true))
+            }
+            (y, -1) => Some(formatters[0].search_text(&table.row_headers[y as usize], true)),
+            (y, x) => {
+                let cell = table
+                    .content
+                    .get(&table.row_keys[y as usize])?
+                    .get(&table.col_keys[x as usize])?;
+                Some(formatters[x as usize + 1].search_text(cell, false))
+            }
+        }
+    }
+}
+
+impl Searchable for TablePanel {
+    fn search(&self, matcher: &Matcher, from: Point, forward: bool) -> Option<Point> {
+        if self.table.col_formatters.is_empty() {
+            return None;
+        }
+        let total = (self.table.row_keys.len() as i64 + 1) * self.search_width();
+        let from = self.search_index(from).clamp(0, total);
+        let found = |&i: &i64| {
+            self.search_text(self.search_point(i))
+                .is_some_and(|text| matcher.is_match(&text))
+        };
+        let index = if forward {
+            (from..total).find(found)
+        } else {
+            (0..(from + 1).min(total)).rev().find(found)
+        };
+        index.map(|i| self.search_point(i))
+    }
+
+    fn search_origin(&self, _forward: bool) -> Point {
+        self.cursor
+    }
+
+    fn search_bound(&self, forward: bool) -> Point {
+        if forward {
+            Point::new(-1, -1)
+        } else {
+            Point::new(
+                self.table.row_keys.len() as i32 - 1,
+                self.table.col_keys.len() as i32 - 1,
+            )
+        }
+    }
+
+    fn show_match(&mut self, m: Option<(Point, usize)>) {
+        self.search_match = m.map(|(p, _)| p);
+        if let Some((p, _)) = m {
+            if p.y >= 0 {
+                self.cursor.y = p.y;
+            }
+            if p.x >= 0 {
+                self.cursor.x = p.x;
+            }
+            self.clamp_cursor();
+        }
     }
 }

@@ -26,6 +26,8 @@ pub const KEY_ALIASES: &[(&str, &str)] = &[
     ("C-p", "\x10"),
     ("C-n", "\x0e"),
     ("C-y", "\x19"),
+    ("C-s", "\x13"),
+    ("C-r", "\x12"),
 ];
 
 /// Resolve an alias like `C-g` to the actual key name.

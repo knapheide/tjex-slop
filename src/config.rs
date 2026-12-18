@@ -13,6 +13,7 @@ use crate::error::{Result, TjexError};
 use crate::json::dumps_str;
 use crate::keys::reverse_alias;
 use crate::screen::Color;
+use crate::search::DEFAULT_SEARCH_BACKGROUND;
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
@@ -27,6 +28,8 @@ pub struct Config {
     pub jq_command: String,
     #[serde(deserialize_with = "deserialize_color")]
     pub highlight_background: Color,
+    #[serde(deserialize_with = "deserialize_color")]
+    pub search_background: Color,
 }
 
 /// Parse a color: a number 0-255 (one of the terminal's 256 colors) or
@@ -77,6 +80,7 @@ impl Default for Config {
             start_at_prompt: false,
             jq_command: "jq".to_string(),
             highlight_background: Color::Ansi(236),
+            search_background: DEFAULT_SEARCH_BACKGROUND,
         }
     }
 }
@@ -112,6 +116,11 @@ For many setups, this wont work though.",
 a number 0-255 (one of the terminal's 256 colors) or \"#rrggbb\".
 The default, 236, is a slightly lighter background on dark themes.
 For light themes, try e.g. 254 or \"#e8e8e8\".",
+    ),
+    (
+        "search_background",
+        "Background of the current match while searching (C-s, C-r):
+a number 0-255 (one of the terminal's 256 colors) or \"#rrggbb\".",
     ),
 ];
 
@@ -211,6 +220,7 @@ pub fn make_example_config(bindings: &[(&str, Vec<FunctionInfo>)]) -> String {
             "start_at_prompt" => Some(defaults.start_at_prompt.to_string()),
             "jq_command" => Some(dumps_str(&defaults.jq_command)),
             "highlight_background" => Some(format_color(defaults.highlight_background)),
+            "search_background" => Some(format_color(defaults.search_background)),
             _ => unreachable!(),
         };
         res += "\n\n";

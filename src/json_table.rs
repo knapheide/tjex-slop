@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
 
-use crate::json::{Hex, Num, dumps_str};
+use crate::json::{Hex, Num, dumps_str, python_float_repr};
 use crate::point::Point;
 use crate::screen::{
     A_DIM, A_NORMAL, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED,
@@ -479,6 +479,20 @@ impl JsonCellFormatter {
 }
 
 impl JsonCellFormatter {
+    /// The text that a search matches `cell` against: the full text of a
+    /// string cell, integers in this column's format (headers always in
+    /// decimal) and other numbers as in json.
+    pub fn search_text(&self, cell: &TableCell, header: bool) -> String {
+        match cell {
+            TableCell::Str(c) => c.s.clone(),
+            TableCell::Num(Num::Int(s)) if !header && self.int_format != IntFormat::Decimal => {
+                self.format_hex(&Hex::from_decimal(s), usize::MAX)
+            }
+            TableCell::Num(Num::Int(s)) => s.clone(),
+            TableCell::Num(Num::Float(f)) => python_float_repr(*f),
+        }
+    }
+
     /// Hex representation of an integer in this column, truncated on the
     /// left (keeping the sign) if it is longer than `width`.
     fn format_hex(&self, h: &Hex, width: usize) -> String {
