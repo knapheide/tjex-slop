@@ -67,6 +67,32 @@ impl TextEditPanelState {
     }
 }
 
+/// The prompt's content, cursor and undo history, so that it can be set aside and
+/// restored later (see [`crate::command_history::CommandHistory`]).
+#[derive(Clone, Debug)]
+pub struct PromptEdit {
+    state: TextEditPanelState,
+    history: History<TextEditPanelState>,
+}
+
+impl crate::command_history::Slot for PromptEdit {
+    /// A prompt showing `command`, with an empty undo history.
+    fn fresh(command: &str) -> Self {
+        let state = TextEditPanelState {
+            content: command.to_string(),
+            cursor: command.chars().count(),
+        };
+        PromptEdit {
+            history: History::new(state.clone()),
+            state,
+        }
+    }
+
+    fn content(&self) -> &str {
+        &self.state.content
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptAction {
     Undo,
@@ -238,6 +264,20 @@ impl TextEditPanel {
         self.kill_ring.kill_done();
         self.yank_start = None;
         self.set_cursor(cursor);
+    }
+
+    /// The content, cursor and undo history, to be restored with [`Self::set_edit`].
+    pub fn edit(&self) -> PromptEdit {
+        PromptEdit {
+            state: self.state(),
+            history: self.history.clone(),
+        }
+    }
+
+    /// Replace content, cursor and undo history.
+    pub fn set_edit(&mut self, edit: PromptEdit) {
+        self.history = edit.history;
+        self.set_state(edit.state, false, false);
     }
 
     pub fn undo(&mut self) {

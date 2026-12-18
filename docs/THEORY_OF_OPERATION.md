@@ -281,10 +281,11 @@ States compare equal by content only, so cursor-only differences don't create hi
 **Kill ring.** Consecutive kills are merged into one entry (prepended for backward kills, appended for forward kills); `C-y` yanks, and `M-y` immediately after a yank replaces the yanked text with the previous entry.
 
 **Command history.** Separate from undo: `⏎` in the prompt pushes the filter to an in-memory `CommandHistory` (deduplicated, so a repeat moves to the newest position); it does not re-run jq.
-`↑`/`↓` browse it, saving the typed line as a draft that `↓` restores past the newest entry.
-Editing a recalled entry ends browsing: the edit becomes the new draft and `↑` starts over from the newest entry.
+`↑`/`↓` browse it.
+Every entry and the draft (the line typed before browsing started) is a slot holding a `PromptEdit`: content, cursor and undo `History`.
+Moving swaps the prompt's `PromptEdit` into its slot and the target's out, so edits are kept per entry for the session, and undo and `ESC` never leave the current entry.
+An entry gets a fresh `PromptEdit` on its first visit, except that a submitted filter keeps the one it was built with, so undo after `⏎` still walks back up the navigation path.
 The newest entry is skipped when it equals the prompt (or the draft on the way down), so `↑` right after `⏎` goes straight to the previous filter.
-Recalled entries go through `set_content`, so undo works on them.
 Table actions do not add entries.
 
 ## 10. Rendering (`screen.rs`, `main.rs`)

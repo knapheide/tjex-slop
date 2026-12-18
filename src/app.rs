@@ -21,7 +21,7 @@ use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
-use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
+use crate::text_panel::{PromptAction, PromptEdit, TextEditPanel, TextPanel, prompt_bindings};
 
 /// Something that can display the screen and deliver key presses.
 pub trait Ui {
@@ -158,7 +158,7 @@ pub struct Tjex {
     jq: Jq,
     current_command: String,
     table_cursor_history: HashMap<String, TableState>,
-    command_history: CommandHistory,
+    command_history: CommandHistory<PromptEdit>,
     bindings: KeyBindings<GlobalAction>,
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
@@ -408,18 +408,16 @@ impl Tjex {
                 return Ok(Some(Event::Status("Copied.".to_string())));
             }
             PromptAction::HistoryPrev => {
-                if let Some(command) = self.command_history.older(&self.prompt.content()) {
-                    let command = command.to_string();
-                    self.prompt.set_content(&command);
+                if let Some(edit) = self.command_history.older(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
                 }
             }
             PromptAction::HistoryNext => {
-                if let Some(command) = self.command_history.newer(&self.prompt.content()) {
-                    let command = command.to_string();
-                    self.prompt.set_content(&command);
+                if let Some(edit) = self.command_history.newer(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
                 }
             }
-            PromptAction::Submit => self.command_history.push(&self.prompt.content()),
+            PromptAction::Submit => self.command_history.push(self.prompt.edit()),
             _ => self.prompt.do_action(action),
         }
         Ok(None)
