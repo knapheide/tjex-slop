@@ -453,6 +453,12 @@ impl Tjex {
                 );
                 self.prompt_append(&filter, Some(self.table.state()));
             }
+            ExpandAllRows => {
+                self.prompt_append("expand_all", Some(self.table.state()));
+            }
+            ExpandAllCols => {
+                self.prompt_append("map_values(expand_all)", Some(self.table.state()));
+            }
             DeleteRow => {
                 let key = self.table.row_key()?;
                 let filter = format!("delkey({})", key_json(key).ok_or_else(not_iterable)?);

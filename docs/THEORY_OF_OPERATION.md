@@ -27,7 +27,7 @@ This has three consequences that shape the whole design:
 | `main.rs` | CLI parsing, input preparation, config loading, the crossterm `TerminalUi`. |
 | `app.rs` | `Tjex`: the main loop, panel layout, key dispatch, and every action that rewrites the prompt. Defines the `Ui` trait. |
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
-| `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `delkey`, `transp`, `is_iterable`). |
+| `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `expand_all`, `delkey`, `transp`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
@@ -99,7 +99,7 @@ with all input files concatenated onto jq's **stdin** (a feeder thread copies th
 `--slurp` is added if the user asked for it *or* if more than one input file was given, so multiple files always appear as one array.
 Feeding via stdin rather than file arguments is what keeps this behaviour consistent across jq, jaq and gojq.
 
-The prelude (`builtins.jq`) defines `expand($key)`, used by the table's expand actions, `delkey($key)`, used by the delete actions to remove a key while keeping the order of the other keys (jaq's `del` can reorder them), and `transp`, used by `transpose_data` (`T`) to swap the data's rows and columns.
+The prelude (`builtins.jq`) defines `expand($key)` and `expand_all`, used by the table's expand actions, `delkey($key)`, used by the delete actions to remove a key while keeping the order of the other keys (jaq's `del` can reorder them), and `transp`, used by `transpose_data` (`T`) to swap the data's rows and columns.
 Because it is textually prepended, it works with any jq implementation without module support.
 
 jq's stdout is parsed as **a single JSON value**.
@@ -212,6 +212,8 @@ All others are handled in `Tjex::do_table` by rewriting the prompt:
 | `enter_row` (`M-⏎`) | append selector for the row |
 | `expand_row` (`E`) | `… \| expand(<row key>)` |
 | `expand_col` (`e`) | `… \| map_values(expand(<col key>))` |
+| `expand_all_rows` (`A`) | `… \| expand_all`: every row, one level deep |
+| `expand_all_cols` (`a`) | `… \| map_values(expand_all)`: every column, one level deep |
 | `delete_row` (`K`) / `delete_col` (`k`) | `… \| delkey(<row key>)` / `… \| map_values(delkey(<col key>))` |
 | `select_col` (`m`) | `… \| map_values(.key)` |
 | `sort_by_col` (`s`) | `… \| sort_by(.key)` (or `sort` on the value column); arrays only |
