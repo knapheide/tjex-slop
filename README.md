@@ -19,8 +19,7 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 `M-o` switches between the table panel and the jq prompt.
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
-`<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json
-(or as plain text, if it is a single string).
+`<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
@@ -134,8 +133,7 @@ An example configuration is automatically created when tjex is run for the first
 
 Key bindings can be customized as illustrated in the example configuration.
 
-Key names follow the curses library's `keyname` function
-(e.g. `KEY_UP`, `KEY_NPAGE`, `kRIT5` for `C-<right>`, `M-f` for `Alt+f`).
+Key names follow the curses library's `keyname` function (e.g. `KEY_UP`, `KEY_NPAGE`, `kRIT5` for `C-<right>`, `M-f` for `Alt+f`).
 To find the name of a key, press it in tjex and watch the log output:
 
 ```shell
@@ -154,16 +152,13 @@ cargo test
 ```
 
 The integration tests in `tests/cases` replay key presses and compare the resulting screen contents.
-Cases that need jaq or gojq are skipped if those are not installed
-(set `TJEX_REQUIRE_ALL_JQS=1` to fail instead).
-To update the expected screens, run `TJEX_UPDATE_CASES=1 cargo test --test integration_test`
-(optionally with `TJEX_UPDATE_PATTERN=<regex>` to select cases).
+Cases that need jaq or gojq are skipped if those are not installed (set `TJEX_REQUIRE_ALL_JQS=1` to fail instead).
+To update the expected screens, run `TJEX_UPDATE_CASES=1 cargo test --test integration_test` (optionally with `TJEX_UPDATE_PATTERN=<regex>` to select cases).
 The hotkey tables above are checked by `cargo test` as well; regenerate them with `TJEX_UPDATE_README=1 cargo test --test readme`.
 
 ## Alternatives
 
-* [jless](https://github.com/PaulJuliusMartinez/jless)
-  is a command-line json viewer that basically displays the indented and syntax-highlighted json file.
+* [jless](https://github.com/PaulJuliusMartinez/jless) is a command-line json viewer that basically displays the indented and syntax-highlighted json file.
   To get a better overview of the structure, individual objects and arrays can be collapsed or expanded.
 * [jnv](https://github.com/ynqa/jnv) provides an interactive jq prompt together with a jless-style viewer.
   However, the prompt is not updated when browsing through the viewer.
