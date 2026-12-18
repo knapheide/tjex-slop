@@ -360,10 +360,13 @@ initial `--command` is longer than the prompt or the terminal narrows. The
 `> ` marker in front of it is a separate, static `TextPanel`.
 
 **Undo granularity.** Typed characters are not recorded individually.
-Snapshots are pushed to `History` only around "structural" edits (deletes,
+Snapshots are pushed to `History` around "structural" edits (deletes,
 kills, yanks, and programmatic `set_content` from table actions), and
-`History::pop` first saves the current state if it differs. So one undo
-reverts a whole run of typing, and one undo reverts one table navigation
+before a typed character that does not continue the previous run of
+typing (`typing_at`: the cursor is not where the last typed character
+left it, or another edit came in between). `History::pop` first saves the
+current state if it differs. So one undo reverts one run of typing in one
+place, and one undo reverts one table navigation
 step — which is exactly what makes `ESC` work as "go back up". States
 compare equal by content only, so cursor-only differences don't create
 history entries.

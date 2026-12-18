@@ -153,6 +153,9 @@ pub struct TextEditPanel {
     kill_ring: KillRing,
     /// If the last command was yank or rotate, the position where that yank started
     yank_start: Option<usize>,
+    /// If the last command was typing a character, the cursor position after it.
+    /// Typing there continues the same undo step; typing elsewhere starts a new one.
+    typing_at: Option<usize>,
     pub active: bool,
 }
 
@@ -167,6 +170,7 @@ impl TextEditPanel {
             cursor,
             kill_ring: KillRing::default(),
             yank_start: None,
+            typing_at: None,
             active: false,
         }
     }
@@ -273,8 +277,12 @@ impl TextEditPanel {
     pub fn insert_char(&mut self, c: char) {
         self.kill_ring.kill_done();
         self.yank_start = None;
+        if self.typing_at != Some(self.cursor) {
+            self.history.push(self.state());
+        }
         self.content.insert(self.cursor, c);
         self.set_cursor(self.cursor + 1);
+        self.typing_at = Some(self.cursor);
     }
 
     pub fn set_cursor(&mut self, cursor: usize) {
@@ -336,6 +344,7 @@ impl TextEditPanel {
         if !yanking {
             self.yank_start = None;
         }
+        self.typing_at = None;
         self.content = state.content.chars().collect();
         self.set_cursor(state.cursor);
     }
@@ -358,6 +367,48 @@ mod tests {
         assert_eq!(p.content(), "foo ");
         p.redo();
         assert_eq!(p.content(), "bar bazfoo ");
+    }
+
+    #[test]
+    fn typing_in_different_places_is_undone_separately() {
+        let mut p = TextEditPanel::new(".");
+        for c in "foo".chars() {
+            p.insert_char(c);
+        }
+        p.do_action(PromptAction::Home);
+        for c in "bar".chars() {
+            p.insert_char(c);
+        }
+        // Moving away and back again keeps the run going.
+        p.do_action(PromptAction::End);
+        p.do_action(PromptAction::Home);
+        p.do_action(PromptAction::ForwardWord);
+        p.insert_char('x');
+        assert_eq!(p.content(), "barx.foo");
+        p.undo();
+        assert_eq!(p.content(), ".foo");
+        p.undo();
+        assert_eq!(p.content(), ".");
+        p.redo();
+        assert_eq!(p.content(), ".foo");
+        p.redo();
+        assert_eq!(p.content(), "barx.foo");
+    }
+
+    #[test]
+    fn typing_after_an_edit_is_a_new_step() {
+        let mut p = TextEditPanel::new("");
+        p.insert_char('a');
+        p.insert_char('b');
+        p.do_action(PromptAction::DeletePrevChar);
+        p.insert_char('c');
+        assert_eq!(p.content(), "ac");
+        p.undo();
+        assert_eq!(p.content(), "a");
+        p.undo();
+        assert_eq!(p.content(), "ab");
+        p.undo();
+        assert_eq!(p.content(), "");
     }
 
     #[test]
