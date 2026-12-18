@@ -282,6 +282,7 @@ States compare equal by content only, so cursor-only differences don't create hi
 
 **Command history.** Separate from undo: `⏎` in the prompt pushes the filter to an in-memory `CommandHistory` (deduplicated, so a repeat moves to the newest position); it does not re-run jq.
 `↑`/`↓` browse it, saving the typed line as a draft that `↓` restores past the newest entry.
+Editing a recalled entry ends browsing: the edit becomes the new draft and `↑` starts over from the newest entry.
 The newest entry is skipped when it equals the prompt (or the draft on the way down), so `↑` right after `⏎` goes straight to the previous filter.
 Recalled entries go through `set_content`, so undo works on them.
 Table actions do not add entries.
