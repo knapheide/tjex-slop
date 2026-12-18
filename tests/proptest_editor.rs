@@ -79,7 +79,7 @@ struct Model {
 }
 
 fn is_word_char(c: char) -> bool {
-    c.is_ascii_alphanumeric() || c == '_' || c == '-'
+    c.is_ascii_alphanumeric()
 }
 
 impl Model {
