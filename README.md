@@ -45,6 +45,26 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### With nix
+
+The flake's package comes with jq.
+A jq (or jaq, gojq) that is already on your `PATH` takes precedence.
+
+Run tjex without installing it:
+
+```shell
+nix run github:knapheide/tjex -- example.json
+```
+
+Install it into your profile:
+
+```shell
+nix profile install github:knapheide/tjex
+```
+
+`nix develop` opens a shell with the Rust toolchain, jq, jaq and gojq.
+`nix flake check` builds tjex, runs the tests with all three jq implementations, and runs rustfmt and clippy.
+
 ## Hotkeys
 
 ### Global

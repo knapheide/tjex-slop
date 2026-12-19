@@ -1,0 +1,132 @@
+{
+  description = "Tabular Json EXplorer: navigate json by interactively building a jq filter";
+
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+
+  outputs =
+    { self, nixpkgs }:
+    let
+      inherit (nixpkgs) lib;
+      systems = [
+        "x86_64-linux"
+        "aarch64-linux"
+        "x86_64-darwin"
+        "aarch64-darwin"
+      ];
+      forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      cargoToml = lib.importTOML ./Cargo.toml;
+
+      # Only the files cargo needs, so editing e.g. flake.nix or the CI config
+      # does not trigger a rebuild.
+      src = lib.fileset.toSource {
+        root = ./.;
+        fileset = lib.fileset.unions [
+          ./Cargo.toml
+          ./Cargo.lock
+          ./README.md
+          ./src
+          ./tests
+        ];
+      };
+    in
+    {
+      packages = forAllSystems (pkgs: {
+        default = self.packages.${pkgs.stdenv.hostPlatform.system}.tjex;
+        tjex = pkgs.rustPlatform.buildRustPackage {
+          pname = cargoToml.package.name;
+          inherit (cargoToml.package) version;
+          inherit src;
+          cargoLock.lockFile = ./Cargo.lock;
+
+          nativeBuildInputs = [ pkgs.makeWrapper ];
+          nativeCheckInputs = with pkgs; [
+            jq
+            jaq
+            gojq
+          ];
+
+          # Run the tests with every supported jq implementation, as CI does.
+          # The tests write tjex's config file below $HOME.
+          preCheck = ''
+            export TJEX_REQUIRE_ALL_JQS=1
+            export HOME=$(mktemp -d)
+          '';
+
+          # Make jq available, but after the user's PATH, so a jq (or jaq,
+          # gojq) that is already installed takes precedence.
+          postInstall = ''
+            wrapProgram $out/bin/tjex --suffix PATH : ${lib.makeBinPath [ pkgs.jq ]}
+          '';
+
+          meta = {
+            inherit (cargoToml.package) description homepage;
+            license = lib.licenses.mit;
+            mainProgram = "tjex";
+          };
+        };
+      });
+
+      apps = forAllSystems (pkgs: {
+        default = {
+          type = "app";
+          program = lib.getExe self.packages.${pkgs.stdenv.hostPlatform.system}.tjex;
+        };
+      });
+
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.tjex ];
+          packages = with pkgs; [
+            cargo
+            rustc
+            clippy
+            rustfmt
+            rust-analyzer
+            jq
+            jaq
+            gojq
+          ];
+        };
+      });
+
+      checks = forAllSystems (
+        pkgs:
+        let
+          tjex = self.packages.${pkgs.stdenv.hostPlatform.system}.tjex;
+        in
+        {
+          # Building the package runs `cargo test`.
+          inherit tjex;
+
+          fmt =
+            pkgs.runCommand "tjex-fmt"
+              {
+                nativeBuildInputs = with pkgs; [
+                  cargo
+                  rustfmt
+                ];
+              }
+              ''
+                cd ${src}
+                cargo fmt --check
+                touch $out
+              '';
+
+          clippy = tjex.overrideAttrs (old: {
+            pname = "tjex-clippy";
+            nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.clippy ];
+            buildPhase = ''
+              runHook preBuild
+              cargo clippy --offline --locked --all-targets -- -D warnings
+              runHook postBuild
+            '';
+            doCheck = false;
+            installPhase = "touch $out";
+            postInstall = "";
+          });
+        }
+      );
+
+      formatter = forAllSystems (pkgs: pkgs.nixfmt);
+    };
+}
