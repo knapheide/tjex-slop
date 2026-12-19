@@ -102,6 +102,10 @@ pub enum Request {
     RawLines { start: usize, count: usize },
     /// The raw view's content as text, for copying.
     RawText,
+    /// `prompt` with the selector of the value on `line` of the raw view
+    /// appended (like `enter` in the terminal's raw view), or `null` for
+    /// the root and for a plain string.
+    RawEnter { prompt: String, line: usize },
     /// A key press, by its curses-style name, in the prompt, the table or
     /// the raw view
     /// (see [`editor::Editor::key`]).
@@ -276,6 +280,15 @@ impl Session {
                     .collect();
                 Ok(json!({ "start": start, "len": doc.len(), "lines": lines }))
             }
+            Request::RawEnter { prompt, line } => {
+                let doc = self.doc.as_ref().ok_or("no output")?;
+                let path = doc.path_at(line);
+                if path.is_empty() {
+                    return Ok(json!({ "prompt": null }));
+                }
+                let keys: Vec<&TableKey> = path.iter().collect();
+                Ok(json!({ "prompt": append_selector(&prompt, &keys_to_selector(&keys)) }))
+            }
             Request::RawText => {
                 let doc = self.doc.as_ref().ok_or("no output")?;
                 Ok(json!({ "text": doc.text() }))
@@ -418,6 +431,8 @@ fn parse_action(name: &str) -> Result<TableAction, String> {
         "delete_col" => DeleteCol,
         "select_col" => SelectCol,
         "sort_by_col" => SortByCol,
+        "expand_all_rows" => ExpandAllRows,
+        "expand_all_cols" => ExpandAllCols,
         "transpose_data" => TransposeData,
         _ => return Err(format!("unknown action {name:?}")),
     })
@@ -555,7 +570,7 @@ mod tests {
         let rw = ok(
             json!({"op":"rewrite","action":"delete_col","prompt":".items","view":view(),"row":0,"col":2}),
         );
-        assert_eq!(rw["prompt"], ".items | map_values(del(.b))");
+        assert_eq!(rw["prompt"], ".items | map_values(delkey(\"b\"))");
         let rw = ok(
             json!({"op":"rewrite","action":"enter_cell","prompt":".items","view":view(),"row":1,"col":3}),
         );
@@ -610,6 +625,8 @@ mod tests {
         let raw = ok(json!({"op":"raw_lines","start":1,"count":3}));
         let lines: Vec<String> = raw["lines"].as_array().unwrap().iter().map(text).collect();
         assert_eq!(lines, [r#"  "a": ["#, "    1,", r#"    "x""#]);
+        let enter = |line| ok(json!({"op":"raw_enter","prompt":"","line":line}))["prompt"].clone();
+        assert_eq!((enter(0), enter(3)), (Value::Null, json!(".a[1]")));
         // null keeps the table, but the raw view shows it.
         let run = ok(json!({"op":"run","filter":".b","view":view()}));
         assert_eq!((&run["message"], &run["doc"]), (&json!("null"), &json!(1)));

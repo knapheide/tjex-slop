@@ -48,6 +48,8 @@ pub fn rewrites_prompt(action: TableAction) -> bool {
             | EnterRow
             | ExpandRow
             | ExpandCol
+            | ExpandAllRows
+            | ExpandAllCols
             | DeleteRow
             | DeleteCol
             | SelectCol
@@ -56,7 +58,7 @@ pub fn rewrites_prompt(action: TableAction) -> bool {
     )
 }
 
-/// JSON representation of a key, as used in `expand(...)`.
+/// JSON representation of a key, as used in `expand(...)` and `delkey(...)`.
 fn key_json(key: &TableKey) -> Option<String> {
     match key {
         TableKey::Undefined => None,
@@ -98,19 +100,15 @@ pub fn rewrite_prompt(
             let key = key_json(col).ok_or_else(not_iterable)?;
             append(&format!("map_values(expand({key}))"), KeepCursor::All)
         }
+        ExpandAllRows => append("expand_all", KeepCursor::All),
+        ExpandAllCols => append("map_values(expand_all)", KeepCursor::All),
         DeleteRow => {
-            if *row == TableKey::Undefined {
-                return Err(not_iterable());
-            }
-            let selector = standalone_selector(&key_to_selector(row));
-            append(&format!("del({selector})"), KeepCursor::All)
+            let key = key_json(row).ok_or_else(not_iterable)?;
+            append(&format!("delkey({key})"), KeepCursor::All)
         }
         DeleteCol => {
-            if *col == TableKey::Undefined {
-                return Err(not_iterable());
-            }
-            let selector = standalone_selector(&key_to_selector(col));
-            append(&format!("map_values(del({selector}))"), KeepCursor::All)
+            let key = key_json(col).ok_or_else(not_iterable)?;
+            append(&format!("map_values(delkey({key}))"), KeepCursor::All)
         }
         SelectCol => {
             if *col == TableKey::Undefined {
@@ -157,7 +155,12 @@ mod tests {
         );
         assert_eq!(
             rw(DeleteCol, "", Int(0), s("b c")),
-            "map_values(del(.[\"b c\"]))"
+            "map_values(delkey(\"b c\"))"
+        );
+        assert_eq!(rw(DeleteRow, ".a", Int(2), s("b")), ".a | delkey(2)");
+        assert_eq!(
+            rw(ExpandAllCols, "", Int(0), s("b")),
+            "map_values(expand_all)"
         );
         assert_eq!(rw(SelectCol, ".x", Int(0), s("b")), ".x | map_values(.b)");
         assert_eq!(rw(SortByCol, "", Int(0), Undefined), "sort");

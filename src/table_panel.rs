@@ -52,10 +52,10 @@ fn swap(p: Point) -> Point {
 }
 
 /// Top-left corner marker of the given width, pointing to where the keys of
-/// the outer level (the rows of the JSON value) are shown: `↓↓↓↓` above the
-/// row headers, or `→→→→` towards the column headers if transposed.
+/// the outer level (the rows of the JSON value) are shown: `VVVV` above the
+/// row headers, or `>>>>` towards the column headers if transposed.
 pub fn outer_keys_arrow(width: usize, transposed: bool) -> String {
-    if transposed { "→" } else { "↓" }.repeat(width)
+    if transposed { ">" } else { "V" }.repeat(width)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,6 +79,8 @@ pub enum TableAction {
     CopyCellContent,
     ExpandRow,
     ExpandCol,
+    ExpandAllRows,
+    ExpandAllCols,
     DeleteRow,
     DeleteCol,
     SelectCol,
@@ -169,6 +171,18 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         "expand_col",
         Some("Expand the selected column"),
         ExpandCol,
+    );
+    b.add(
+        &["A"],
+        "expand_all_rows",
+        Some("Expand all rows by one level"),
+        ExpandAllRows,
+    );
+    b.add(
+        &["a"],
+        "expand_all_cols",
+        Some("Expand all columns by one level"),
+        ExpandAllCols,
     );
     b.add(
         &["K"],

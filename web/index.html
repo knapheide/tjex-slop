@@ -277,7 +277,7 @@ const S = {
   panel: "prompt",             // the panel that had the focus last: prompt, table or raw_view
   // The raw view of the latest output (like RawViewPanel): its filter, number
   // of lines, scroll offset (lines, characters) and the lines fetched so far.
-  raw: { filter: null, len: 0, y: 0, x: 0, lines: new Map(), requested: new Set(), gen: 0 },
+  raw: { filter: null, len: 0, y: 0, x: 0, cursor: 0, lines: new Map(), requested: new Set(), gen: 0 },
   rawActive: false, rawAfterRun: false, lastRunDoc: false,
   rawOffsets: new Map(),       // filter -> {y, x} (like raw_view_history)
 };
@@ -542,9 +542,9 @@ function moveCursor(dr, dc, abs) {
 /** The latest output changed: show it, scrolled to where it was for this filter. */
 function newDoc(filter, len) {
   const R = S.raw;
-  if (R.filter !== null) S.rawOffsets.set(R.filter, { y: R.y, x: R.x });
-  const o = S.rawOffsets.get(filter) ?? { y: 0, x: 0 };
-  Object.assign(R, { filter, len, y: o.y, x: o.x });
+  if (R.filter !== null) S.rawOffsets.set(R.filter, { y: R.y, x: R.x, cursor: R.cursor });
+  const o = S.rawOffsets.get(filter) ?? { y: 0, x: 0, cursor: 0 };
+  Object.assign(R, { filter, len, y: o.y, x: o.x, cursor: o.cursor });
   R.lines.clear();
   R.requested.clear();
   R.gen++;
@@ -577,10 +577,13 @@ function rawHeight() { return Math.max(1, Math.floor($("raw").clientHeight / RH)
 function rawWidth() { return Math.max(1, Math.floor($("raw").clientWidth / CW)); }
 const lineWidth = (line) => line.reduce((n, [t]) => n + [...t].length, 0);
 
-/** Keep the offset in range. Like the terminal, only `right` limits x. */
+/** Like RawViewPanel::clamp: the cursor in range and on screen. Only `right` limits x. */
 function clampRaw() {
-  const R = S.raw;
-  R.y = Math.max(0, Math.min(R.y, R.len - rawHeight()));
+  const R = S.raw, h = rawHeight();
+  R.cursor = Math.max(0, Math.min(R.cursor, R.len - 1));
+  if (R.cursor < R.y) R.y = R.cursor;
+  if (R.cursor >= R.y + h) R.y = R.cursor - h + 1;
+  R.y = Math.max(0, Math.min(R.y, R.len - h));
   R.x = Math.max(0, R.x);
 }
 
@@ -599,11 +602,23 @@ function drawRaw() {
     });
   }
   const frag = document.createDocumentFragment();
+  const active = document.activeElement === $("raw");
   for (let i = R.y; i < end; i++) {
     const d = document.createElement("div");
     d.className = "rline";
+    d.dataset.line = i;
     const line = R.lines.get(i);
-    if (line) spans(d, line);
+    if (line && active && i === R.cursor) {
+      // Like the terminal: the cursor line's text in reverse, without the indentation.
+      const text = line.map(([t]) => t).join("");
+      const indent = text.length - text.trimStart().length;
+      const rest = text.slice(indent);
+      d.append(" ".repeat(indent));
+      const cur = document.createElement("span");
+      cur.className = "cur";
+      spans(cur, rest ? splitSpans(line, indent) : [[" ", 0]]);
+      d.appendChild(cur);
+    } else if (line) spans(d, line);
     frag.appendChild(d);
   }
   $("rawlines").replaceChildren(frag);
@@ -611,11 +626,29 @@ function drawRaw() {
   $("pos").textContent = ` ${Math.min(R.y + 1, R.len)}-${end}/${R.len}`;
 }
 
+/** The spans of `line` without its first `n` characters. */
+function splitSpans(line, n) {
+  const out = [];
+  for (const [t, st] of line) {
+    const chars = [...t];
+    if (n >= chars.length) { n -= chars.length; continue; }
+    out.push([chars.slice(n).join(""), st]);
+    n = 0;
+  }
+  return out;
+}
+
+/** Like the raw view's `enter`: append the selector of the value under the cursor. */
+async function rawEnter() {
+  const res = await S.engine.post({ op: "raw_enter", prompt: S.prompt.text, line: S.raw.cursor });
+  if (res.ok && res.ok.prompt !== null) setPrompt(res.ok.prompt);
+}
+
 /** Raw view functions, by their names in tjex (RawViewAction). */
 function doRaw(name) {
   const R = S.raw, page = rawHeight(), step = 8;
   const f = {
-    Up: () => R.y--, Down: () => R.y++, Left: () => (R.x -= step),
+    Up: () => R.cursor--, Down: () => R.cursor++, Left: () => (R.x -= step),
     Right: () => {
       // Not past the end of the widest visible line.
       let widest = 0;
@@ -623,8 +656,9 @@ function doRaw(name) {
       const max = Math.max(0, widest - rawWidth());
       if (R.x < max) R.x = Math.min(R.x + step, max);
     },
-    FirstLine: () => (R.y = 0), LastLine: () => (R.y = R.len),
-    NextPage: () => (R.y += page), PrevPage: () => (R.y -= page), FirstCol: () => (R.x = 0),
+    FirstLine: () => (R.cursor = 0), LastLine: () => (R.cursor = R.len),
+    NextPage: () => { R.y += page; R.cursor += page; }, PrevPage: () => { R.y -= page; R.cursor -= page; },
+    FirstCol: () => (R.x = 0), Enter: rawEnter,
     CopyContent: async () => { const res = await S.engine.post({ op: "raw_text" }); if (res.ok) copy(res.ok.text); },
   }[name];
   if (f) f();
@@ -810,6 +844,7 @@ function doTable(name) {
     CopyContent: copyOutput, CopyCellContent: copyCell,
     EnterCell: () => act("enter_cell"), EnterRow: () => act("enter_row"),
     ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),
+    ExpandAllRows: () => act("expand_all_rows"), ExpandAllCols: () => act("expand_all_cols"),
     DeleteRow: () => act("delete_row"), DeleteCol: () => act("delete_col"),
     SelectCol: () => act("select_col"), SortByCol: () => act("sort_by_col"),
     TransposeData: () => act("transpose_data"),
@@ -888,7 +923,7 @@ async function setInput(files, name) {
   const res = await S.engine.load(texts, $("slurp").checked, !!S.running);
   S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear();
   hideRaw();
-  Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0 });
+  Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0, cursor: 0 });
   S.raw.gen++;
   S.rawOffsets.clear();
   showOutputInfo();
@@ -1028,16 +1063,26 @@ function wire() {
     const c = e.target.closest(".cell");
     if (c && (c.dataset.r !== undefined || c.dataset.c !== undefined)) {
       moveCursor(0, 0, { r: c.dataset.r === undefined ? undefined : +c.dataset.r, c: c.dataset.c === undefined ? undefined : +c.dataset.c });
+      // The click count, not dblclick: the first click redraws the cells.
+      if (e.detail === 2 && c.dataset.r !== undefined && c.dataset.c !== undefined) act("enter_cell");
     }
   });
-  g.addEventListener("dblclick", (e) => { const c = e.target.closest(".cell"); if (c && c.dataset.r !== undefined && c.dataset.c !== undefined) act("enter_cell"); });
   g.addEventListener("focus", draw);
   g.addEventListener("blur", draw);
   document.addEventListener("keydown", tableKeydown);
 
   g.addEventListener("focus", () => (S.panel = "table"));
   const raw = $("raw");
-  raw.addEventListener("focus", () => (S.panel = "raw_view"));
+  raw.addEventListener("focus", () => { S.panel = "raw_view"; if (S.rawActive) drawRaw(); });
+  raw.addEventListener("blur", () => { if (S.rawActive) drawRaw(); });
+  raw.addEventListener("mousedown", (e) => {
+    const l = e.target.closest(".rline");
+    if (!l) return;
+    S.raw.cursor = +l.dataset.line;
+    drawRaw();
+    // The click count, not dblclick: the first click redraws the lines.
+    if (e.detail === 2) rawEnter();
+  });
   new ResizeObserver(() => { if (S.rawActive) drawRaw(); }).observe(raw);
   raw.addEventListener("wheel", (e) => {
     e.preventDefault();
