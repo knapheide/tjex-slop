@@ -45,6 +45,27 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### With nix
+
+The flake's package comes with jq.
+A jq (or jaq, gojq) that is already on your `PATH` takes precedence.
+
+Run tjex without installing it:
+
+```shell
+nix run github:knapheide/tjex -- example.json
+```
+
+With [home-manager](https://github.com/nix-community/home-manager), add the flake as an input `tjex` and use its module:
+
+```nix
+imports = [ inputs.tjex.homeManagerModules.default ];
+programs.tjex = {
+  enable = true;
+  settings.start_at_prompt = true; # written to config.toml
+};
+```
+
 ### Using the tjex builtins in plain jq
 
 Filters built by tjex can use its builtins, e.g. `expand("a")` from the expand hotkeys.
@@ -62,6 +83,7 @@ jq 'include "tjex"; expand("a")' example.json
 This needs `~/.jq` to be a directory.
 If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
 `tjex --print-module` prints the module, if you would rather keep your own copy.
+tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-manager module links the module to `~/.jq/tjex.jq` instead.
 
 ## Hotkeys
 

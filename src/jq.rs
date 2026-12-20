@@ -77,9 +77,18 @@ pub fn install_module(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Install the module into [`default_module_dir`] and include it from there,
-/// falling back to [`Prelude::Inline`] if that fails.
+/// A directory with a copy of [`MODULE`] that was installed along with tjex,
+/// given at build time in `TJEX_MODULE_DIR` (the nix flake sets it to the
+/// package's `share/tjex`).
+pub const INSTALLED_MODULE_DIR: Option<&str> = option_env!("TJEX_MODULE_DIR");
+
+/// Include the module from [`INSTALLED_MODULE_DIR`], if tjex was built with
+/// one. Otherwise install the module into [`default_module_dir`] and include
+/// it from there, falling back to [`Prelude::Inline`] if that fails.
 pub fn setup_prelude() -> Prelude {
+    if let Some(dir) = INSTALLED_MODULE_DIR.filter(|d| !d.is_empty()) {
+        return Prelude::Include(PathBuf::from(dir));
+    }
     let Some(dir) = default_module_dir() else {
         crate::log::debug("No module directory (HOME is not set), inlining builtins");
         return Prelude::Inline;
