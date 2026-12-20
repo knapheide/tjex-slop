@@ -34,6 +34,7 @@ Several files are slurped into one array, as in the terminal version; **Slurp** 
 The keys are the terminal version's, and are handled by the same code: key presses get the names the terminal gives them (`C-k`, `M-f`, `kLFT5`, …) and go through tjex's own key bindings and its prompt editor, with the emacs bindings, kill ring (`C-k`, `M-d`, `C-y`, `M-y`) and undo history (`C-_`, `M-_`, `ESC`).
 As in the terminal, `⏎` in the prompt re-runs the filter, `Tab` swaps the table for the output as pretty-printed JSON (the raw view) and back, and `M-o` switches between the prompt and whichever of the two is shown.
 The mouse works too: click a cell to select it, double-click to enter it, and click in the prompt to move its cursor.
+The mouse's back and forward buttons undo and redo, like `C-_` and `M-_`.
 Clicking a function in the sidebar's hotkey list runs it, as if its key had been pressed.
 
 Differences to the terminal version:
