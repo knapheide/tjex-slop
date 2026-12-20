@@ -49,11 +49,7 @@ Differences to the terminal version:
 
 ## How it works
 
-```
-index.html (UI)  ──postMessage──▶  Web Worker  ──tjex_call(json)──▶  tjex_web.wasm
-                                                                   ├─ jaq (jaq-core/std/json)
-                                                                   └─ tjex core (lib, default-features = false)
-```
+![How it works: on the page, index.html talks to an editor instance of tjex_web.wasm for key handling and sends requests by postMessage to a Web Worker; there a data instance of tjex_web.wasm runs filters with jaq and builds tables and the raw view with the tjex core.](architecture.svg)
 
 * `src/lib.rs` is the whole interface: `tjex_call` takes a JSON request (`load`, `run`, `layout`, `rows`, `rewrite`, `cell`, `output`, `raw_lines`, `raw_text`, `raw_enter`, …) and returns a JSON response.
   The module has no imports, so the page needs no generated glue code.
