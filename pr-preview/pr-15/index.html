@@ -1073,12 +1073,53 @@ function wire() {
   // The mouse's back and forward buttons undo and redo, instead of leaving
   // the page (which would lose the session). Browsers navigate on mouseup.
   const historyButton = (e) => (e.button === 3 ? "undo" : e.button === 4 ? "redo" : null);
+  /** Undo or redo the prompt; whether that changed anything. */
+  const historyUndoRedo = (name) => {
+    if ($("pastedlg").open || !S.editor || !S.prompt) return false;
+    const before = S.prompt.text;
+    handle(S.editor.call({ op: "call", panel: "global", name }));
+    return S.prompt.text !== before;
+  };
   window.addEventListener("mousedown", (e) => { if (historyButton(e)) e.preventDefault(); });
   window.addEventListener("mouseup", (e) => {
     const name = historyButton(e);
     if (!name) return;
     e.preventDefault();
-    if (!$("pastedlg").open && S.editor && S.prompt) handle(S.editor.call({ op: "call", panel: "global", name }));
+    historyUndoRedo(name);
+  });
+  // Some browsers (e.g. Vivaldi) go back and forward before the page sees
+  // the buttons, so the page's own history also has one entry on each side:
+  // stepping onto it undoes or redoes, and returns to the middle.
+  let trapped = false, settling = false;
+  const trap = () => {
+    if (trapped) return;
+    trapped = true; // entries added without a user action would be skipped by the browser
+    history.replaceState({ tjex: "back" }, "");
+    history.pushState({ tjex: "mid" }, "");
+    history.pushState({ tjex: "forward" }, "");
+    settling = true;
+    history.back();
+  };
+  window.addEventListener("pointerdown", trap, true);
+  window.addEventListener("keydown", trap, true);
+  window.addEventListener("popstate", (e) => {
+    const where = e.state && e.state.tjex;
+    if (where === "mid" || !where) { settling = false; return; }
+    if (settling) return;
+    settling = true;
+    if (where === "back") {
+      // Nothing to undo: let back leave the page, as usual.
+      if (!historyUndoRedo("undo")) {
+        history.back();
+        // No page before this one: back again later should still undo.
+        setTimeout(() => { if (history.state && history.state.tjex === "back") history.forward(); }, 300);
+        return;
+      }
+      history.forward();
+    } else {
+      historyUndoRedo("redo");
+      history.back();
+    }
   });
 
   g.addEventListener("focus", () => (S.panel = "table"));
