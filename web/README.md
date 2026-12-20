@@ -23,6 +23,14 @@ The release on GitHub Pages is built with `--release`, the pull request previews
 Open it in any current browser (it needs WebAssembly, Web Workers and `DecompressionStream`).
 
 Tests for the Rust side run natively: `cd web && cargo test`.
+Browser tests for the page itself drive the built page (with the sample, so not `--release`) in Chromium through [Playwright](https://playwright.dev):
+
+```shell
+cd web
+npm install --no-save playwright
+npx playwright install chromium
+node --test test.mjs
+```
 
 ## Using it
 

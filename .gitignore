@@ -2,4 +2,5 @@
 /*.log
 /web/target
 /web/dist
+/web/node_modules
 /result
