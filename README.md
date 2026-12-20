@@ -49,8 +49,9 @@ cargo install --path .
 
 ### With nix
 
-The flake's package comes with jq.
-A jq (or jaq, gojq) that is already on your `PATH` takes precedence.
+The flake's package comes with [jaq](https://github.com/01mf02/jaq) and uses it by default.
+A jaq that is already on your `PATH` takes precedence.
+To use jq (or gojq) instead, install it and set `jq_command = "jq"` in the config.
 
 Run tjex without installing it:
 

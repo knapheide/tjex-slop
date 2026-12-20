@@ -359,7 +359,7 @@ Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status`
 **Bindings as data.** `KeyBindings<A>` stores named functions (name, description, action enum value) and a key → function map.
 The same data drives: runtime dispatch, rebinding from `[bindings.<panel>]` in the config (by function name), the generated example config, and the README hotkey tables (`hotkey_table`).
 
-**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command`, `highlight_background`, `search_background`.
+**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command` (defaults to `jq`; a build can change that with `TJEX_DEFAULT_JQ_COMMAND`, and the nix flake sets `jaq`), `highlight_background`, `search_background`.
 
 ## 12. External side effects
 
