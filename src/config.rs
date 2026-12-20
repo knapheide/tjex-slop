@@ -1,4 +1,5 @@
-//! User configuration (`~/.config/tjex/config.toml`).
+//! User configuration (`$XDG_CONFIG_HOME/tjex/config.toml`, by default
+//! `~/.config/tjex/config.toml`).
 
 use std::fs;
 use std::io::Write;
