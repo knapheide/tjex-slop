@@ -73,6 +73,7 @@ jq 'include "tjex"; expand("a")' example.json
 This needs `~/.jq` to be a directory.
 If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
 `tjex --print-module` prints the module, if you would rather keep your own copy.
+tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; it uses the module in its store path, so link `~/.nix-profile/share/tjex/tjex.jq` instead.
 
 ## Hotkeys
 
