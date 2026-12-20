@@ -3,6 +3,8 @@
 // jaq compiled to WebAssembly (gzip-compressed and base64-encoded inline).
 //
 //   node web/build.mjs            # cargo build + (optional) wasm-opt + inline
+//   node web/build.mjs --release  # the same, without the sample data: the page
+//                                 # starts with a null input
 //
 // wasm-opt (from binaryen) is used if it is on the PATH or given in $WASM_OPT;
 // it makes the page somewhat smaller but is not required.
@@ -35,7 +37,12 @@ const gz = gzipSync(bytes, { level: constants.Z_BEST_COMPRESSION });
 const template = readFileSync(join(here, "index.html"), "utf8");
 const placeholder = "__TJEX_WASM_GZ_BASE64__";
 if (!template.includes(placeholder)) throw new Error("placeholder missing from index.html");
-const html = template.replace(placeholder, gz.toString("base64"));
+let html = template.replace(placeholder, gz.toString("base64"));
+if (process.argv.includes("--release")) {
+  const sample = /(<script id="sample" type="application\/json">)[\s\S]*?(<\/script>)/;
+  if (!sample.test(html)) throw new Error("sample data missing from index.html");
+  html = html.replace(sample, "$1$2");
+}
 
 mkdirSync(join(here, "dist"), { recursive: true });
 const outFile = join(here, "dist", "tjex.html");

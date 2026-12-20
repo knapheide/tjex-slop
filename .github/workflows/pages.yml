@@ -39,8 +39,11 @@ jobs:
           workspaces: web
       - name: Build the page
         if: github.event.action != 'closed'
+        # The release (main) starts with a null input, previews with the sample.
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
-          node web/build.mjs
+          if [ "$EVENT" = pull_request ]; then node web/build.mjs; else node web/build.mjs --release; fi
           mkdir site
           cp web/dist/tjex.html site/index.html
       - name: Publish main

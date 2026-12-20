@@ -18,6 +18,8 @@ node web/build.mjs
 ```
 
 This writes `web/dist/tjex.html` (about 1.3 MB).
+It starts with a small sample of made-up data; `node web/build.mjs --release` leaves the sample out, so the page starts with a `null` input (like `tjex --null-input`).
+The release on GitHub Pages is built with `--release`, the pull request previews without.
 Open it in any current browser (it needs WebAssembly, Web Workers and `DecompressionStream`).
 
 Tests for the Rust side run natively: `cd web && cargo test`.
@@ -27,7 +29,6 @@ Tests for the Rust side run natively: `cd web && cargo test`.
 The page looks like the terminal version: the table fills the window, with the prompt and the status line at the bottom.
 A sidebar on the right, which folds away with the arrow at its edge and can be resized by dragging its left border, holds the input, a button to save the current output as a file (compact JSON, as `M-w` copies it), and the list of hotkeys.
 
-The page starts with a small sample.
 Load your own data with **Open files…**, **Paste JSON…**, or by dropping files onto the page.
 Several files are slurped into one array, as in the terminal version; **Slurp** does the same for all values of a single file.
 

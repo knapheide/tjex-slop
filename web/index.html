@@ -1206,8 +1206,11 @@ function wire() {
     return;
   }
   renderHotkeys();
-  S.files = [{ name: "sample.json", text: $("sample").textContent }];
-  await setInput(S.files, "sample.json");
+  // Builds with --release have no sample: start with a null input, like tjex -n.
+  const sample = $("sample").textContent.trim();
+  S.files = [sample ? { name: "sample.json", text: sample } : { name: "null", text: "null" }];
+  if (!sample) focusPrompt();
+  await setInput(S.files, sample ? "sample.json" : "null input");
 })();
 </script>
 </body>
