@@ -4,6 +4,7 @@ pub mod app;
 pub mod bindings;
 pub mod config;
 pub mod error;
+pub mod help;
 pub mod history;
 pub mod jq;
 pub mod json;

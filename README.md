@@ -22,6 +22,7 @@ Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
+Press `?` (or `F1` / `M-?`, which also work in the prompt) to show an overlay with the hotkeys that are available right now.
 For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` (or `$XDG_CONFIG_HOME/tjex/config.toml`) which is automatically generated upon first invocation of tjex.
 
 ## Installation
@@ -52,8 +53,9 @@ Try it at <https://knapheide.github.io/tjex-slop/>, or see [web/README.md](web/R
 
 ### With nix
 
-The flake's package comes with jq.
-A jq (or jaq, gojq) that is already on your `PATH` takes precedence.
+The flake's package comes with [jaq](https://github.com/01mf02/jaq) and uses it by default.
+A jaq that is already on your `PATH` takes precedence.
+To use jq (or gojq) instead, install it and set `jq_command = "jq"` in the config.
 
 Run tjex without installing it:
 
@@ -102,6 +104,7 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
 | `g` <br> `\n` <br> `C-g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
+| `?` <br> `KEY_F(1)` <br> `M-?` | help | Show the hotkeys that are available right now |
 
 ### In Prompt
 | Key | Function | Description |
@@ -171,6 +174,17 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
 | `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
+
+### In Help
+| Key | Function | Description |
+| --- | --- | --- |
+| `KEY_UP` <br> `p` <br> `C-p` | up |  |
+| `KEY_DOWN` <br> `n` <br> `C-n` | down |  |
+| `KEY_NPAGE` | next_page |  |
+| `KEY_PPAGE` | prev_page |  |
+| `M-<` <br> `KEY_HOME` | first | Jump to the top |
+| `M->` <br> `KEY_END` | last | Jump to the bottom |
+| `ESC` <br> `q` <br> `?` <br> `KEY_F(1)` <br> `M-?` | close | Close the help overlay |
 
 ## Configuration
 

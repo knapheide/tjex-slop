@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::bindings::{FunctionInfo, KeyBindings};
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
+use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
 use crate::jq::{Jq, JqResult, PENDING_MESSAGE, append_selector, keys_to_selector};
 use crate::json::dumps;
 use crate::json_table::TableKey;
@@ -46,6 +47,7 @@ pub enum GlobalAction {
     AddToHistory,
     Reload,
     ToggleRawView,
+    Help,
 }
 
 pub fn global_bindings() -> KeyBindings<GlobalAction> {
@@ -82,6 +84,12 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         ),
         ToggleRawView,
     );
+    b.add(
+        &["?", "KEY_F(1)", "M-?"],
+        "help",
+        Some("Show the hotkeys that are available right now"),
+        Help,
+    );
     b
 }
 
@@ -92,12 +100,13 @@ pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
         ("prompt", prompt_bindings().info()),
         ("table", table_bindings().info()),
         ("raw_view", raw_view_bindings().info()),
+        ("help", help_bindings().info()),
     ]
 }
 
 /// The hotkey tables as included in the README.
 pub fn hotkey_table() -> String {
-    let [global, prompt, table, raw_view]: [_; 4] = default_bindings_info()
+    let [global, prompt, table, raw_view, help]: [_; 5] = default_bindings_info()
         .into_iter()
         .map(|(_, info)| info)
         .collect::<Vec<_>>()
@@ -108,6 +117,7 @@ pub fn hotkey_table() -> String {
         ("In Prompt", prompt),
         ("In Table", table),
         ("In Raw View", raw_view),
+        ("In Help", help),
     ])
 }
 
@@ -159,6 +169,9 @@ pub struct Tjex {
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
     raw_view_bindings: KeyBindings<RawViewAction>,
+    help_bindings: KeyBindings<HelpAction>,
+    /// The help overlay, while it is open.
+    help: Option<HelpOverlay>,
 }
 
 impl Tjex {
@@ -194,6 +207,8 @@ impl Tjex {
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
             raw_view_bindings: raw_view_bindings(),
+            help_bindings: help_bindings(),
+            help: None,
         };
         tjex.table.highlight_background = tjex.config.highlight_background;
         tjex.apply_config_bindings()?;
@@ -213,6 +228,7 @@ impl Tjex {
                     "prompt" => self.prompt_bindings.bind(key, function),
                     "table" => self.table_bindings.bind(key, function),
                     "raw_view" => self.raw_view_bindings.bind(key, function),
+                    "help" => self.help_bindings.bind(key, function),
                     _ => Err(format!("Unknown panel {panel:?}")),
                 };
                 result.map_err(|e| TjexError::new(format!("bindings.{panel}: {e}")))?;
@@ -237,6 +253,9 @@ impl Tjex {
         let h = self.status_detail_height;
         self.status_detail
             .resize(screen.sub(Point::new(size.y - 2 - h, 0), Point::new(h, size.x)));
+        if let Some(help) = &mut self.help {
+            help.resize(screen.sub(Point::ZERO, Point::new(size.y - 2, size.x)));
+        }
     }
 
     pub fn set_status(&mut self, msg: &str) {
@@ -389,6 +408,7 @@ impl Tjex {
             GlobalAction::Redo => self.prompt.redo(),
             GlobalAction::AddToHistory => return Ok(Some(self.append_history())),
             GlobalAction::Reload => self.jq.update(&self.prompt.content(), true),
+            GlobalAction::Help => self.open_help(),
         }
         Ok(None)
     }
@@ -475,6 +495,51 @@ impl Tjex {
         Ok(None)
     }
 
+    /// Open the help overlay with the hotkeys of the active panel and the
+    /// global hotkeys that reach their function from it.
+    fn open_help(&mut self) {
+        let (name, panel) = match self.active {
+            Active::Table => ("Table", self.table_bindings.info()),
+            Active::Prompt => ("Prompt", self.prompt_bindings.info()),
+            Active::RawView => ("Raw View", self.raw_view_bindings.info()),
+        };
+        let (panel, global) =
+            available_bindings(panel, self.bindings.info(), self.active == Active::Prompt);
+        let footer = self
+            .help_bindings
+            .info()
+            .into_iter()
+            .find(|f| f.name == "close")
+            .and_then(|f| f.keys.first().map(|k| format!("{}: close", display_key(k))))
+            .unwrap_or_default();
+        self.help = Some(HelpOverlay::new(
+            "Hotkeys",
+            &footer,
+            &[(name, panel), ("Global", global)],
+        ));
+        self.resize();
+    }
+
+    /// Handle a key press while the help overlay is open. Keys that the help
+    /// bindings don't know only work if they are bound to `help` (closes the
+    /// overlay) or `quit` globally. Returns true if tjex should quit.
+    fn help_handle_key(&mut self, key: &str) -> bool {
+        let Some(help) = &mut self.help else {
+            return false;
+        };
+        match self.help_bindings.get(key) {
+            Some(HelpAction::Close) => self.help = None,
+            Some(action) => help.do_action(action),
+            None => match self.bindings.get(key) {
+                Some(GlobalAction::Help) => self.help = None,
+                Some(GlobalAction::Quit) => return true,
+                _ if key == "KEY_RESIZE" => self.resize(),
+                _ => {}
+            },
+        }
+        false
+    }
+
     /// Let the active panel handle a key press.
     fn panel_handle_key(&mut self, key: String) -> Result<Option<Event>> {
         match self.active {
@@ -508,6 +573,9 @@ impl Tjex {
 
     /// Handle a key press. Returns true if tjex should quit.
     fn handle_key(&mut self, key: String) -> Result<bool> {
+        if self.help.is_some() {
+            return Ok(self.help_handle_key(&key));
+        }
         let Some(event) = self.panel_handle_key(key)? else {
             return Ok(false);
         };
@@ -558,6 +626,9 @@ impl Tjex {
                 Point::new(1, width),
             );
             region.putstr(screen, Point::ZERO, &text, A_DIM);
+        }
+        if let Some(help) = &self.help {
+            help.draw(screen);
         }
     }
 

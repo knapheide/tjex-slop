@@ -869,6 +869,7 @@ const TERMINAL_ONLY = new Set(["quit", "add_to_history"]);
 function doGlobal(name) {
   if (name === "ToggleActive") toggleActive();
   else if (name === "ToggleRawView") toggleRaw();
+  else if (name === "Help") toggleHelp();
   else if (name === "Reload") schedule(true);
 }
 
@@ -1043,6 +1044,15 @@ function wireResize() {
   let w = null;
   try { w = +localStorage.getItem("tjex.sidebarWidth") || null; } catch {}
   if (w) setSideWidth(w, false);
+}
+
+/** Like tjex's help overlay: show the sidebar's hotkey list, or fold the sidebar if it is shown. */
+function toggleHelp() {
+  const side = $("side"), body = $("sidebody"), keys = $("hotkeys").getBoundingClientRect();
+  const shown = !side.classList.contains("folded") && keys.top < body.getBoundingClientRect().bottom && keys.bottom > 0;
+  if (shown) return setFolded(true);
+  setFolded(false);
+  requestAnimationFrame(() => $("hotkeys").previousElementSibling.scrollIntoView({ block: "start" }));
 }
 
 function setFolded(folded) {
