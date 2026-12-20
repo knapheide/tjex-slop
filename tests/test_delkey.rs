@@ -5,7 +5,7 @@ mod common;
 use serde_json::Value;
 
 use common::*;
-use tjex::jq::PRELUDE;
+use tjex::jq::MODULE;
 
 /// (input, filter, expected output).
 const CASES: &[(&str, &str, &str)] = &[
@@ -62,7 +62,7 @@ fn check(program: &str) {
         return;
     }
     for (input, filter, expected) in CASES {
-        let out = run_program(program, &format!("{PRELUDE}{filter}"), input);
+        let out = run_program(program, &format!("{MODULE}{filter}"), input);
         assert!(out.success, "{program} on {input}: {}", out.stderr);
         let actual: Value = serde_json::from_str(&out.stdout).unwrap();
         let expected: Value = serde_json::from_str(expected).unwrap();

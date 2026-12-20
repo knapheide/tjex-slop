@@ -19,3 +19,4 @@ pub mod table_panel;
 #[cfg(feature = "cli")]
 pub mod tempfiles;
 pub mod text_panel;
+pub mod xdg;

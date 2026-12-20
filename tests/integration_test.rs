@@ -16,6 +16,7 @@ use serde_json::Value;
 
 use tjex::app::{Tjex, Ui};
 use tjex::config::Config;
+use tjex::jq::{Prelude, install_module};
 use tjex::keys::resolve_alias;
 use tjex::point::Point;
 use tjex::screen::Screen;
@@ -199,7 +200,11 @@ fn run_case(path: &Path, update: bool) -> bool {
         })
         .collect();
 
+    // Exercise the same `include` mechanism as the binary.
+    let module_dir = tempfile::tempdir().unwrap();
+    install_module(module_dir.path()).unwrap();
     let mut tjex = Tjex::new(config, files, "", false).unwrap();
+    tjex.set_jq_prelude(Prelude::Include(module_dir.path().to_path_buf()));
     let mut ui = TestUi {
         size,
         commands: test_case["commands"].as_array().unwrap().clone(),

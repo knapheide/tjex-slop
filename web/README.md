@@ -57,7 +57,7 @@ index.html (UI)  ──postMessage──▶  Web Worker  ──tjex_call(json)�
 
 * `src/lib.rs` is the whole interface: `tjex_call` takes a JSON request (`load`, `run`, `layout`, `rows`, `rewrite`, `cell`, `output`, `raw_lines`, `raw_text`, `raw_enter`, …) and returns a JSON response.
   The module has no imports, so the page needs no generated glue code.
-* `run` executes the filter with jaq (prefixed with tjex's `builtins.jq` prelude, see `src/jaq.rs`) and builds the table with tjex's `json_to_table` and the raw view with its `RawDoc`.
+* `run` executes the filter with jaq (with tjex's builtins module `jq/tjex.jq` prepended, like the terminal's `Prelude::Inline`, see `src/jaq.rs`) and builds the table with tjex's `json_to_table` and the raw view with its `RawDoc`.
 * `rows` renders table cells with tjex's own `JsonCellFormatter` into a one-line `Screen` and returns the characters with their styles, so number alignment, hex display, scientific notation and truncation are exactly the terminal version's.
   Rows are fetched in chunks as you scroll; the grid is virtualized in both directions, so large tables stay fast.
   `raw_lines` does the same for the raw view, whose lines `RawDoc` generates on demand.

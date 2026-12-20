@@ -4,7 +4,7 @@ use jaq_core::load::{self, Arena, File, Loader};
 use jaq_core::{Compiler, Ctx, Vars, data, unwrap_valr};
 use jaq_json::Val;
 use serde_json::Value;
-use tjex::jq::PRELUDE;
+use tjex::jq::MODULE;
 
 /// Parse the input: all JSON values in each file.
 ///
@@ -36,7 +36,7 @@ pub fn parse_inputs(files: &[String], slurp: bool) -> Result<Vec<Val>, String> {
 /// user's filter (i.e. after the prelude).
 fn position(whole: &str, part: &str) -> String {
     let offset = load::span(whole, part).start;
-    let filter = &whole[PRELUDE.len().min(offset)..offset];
+    let filter = &whole[MODULE.len().min(offset)..offset];
     let line = filter.matches('\n').count() + 1;
     let col = filter.rsplit('\n').next().unwrap_or("").chars().count() + 1;
     if line == 1 {
@@ -93,7 +93,7 @@ pub fn run(filter: &str, inputs: &[Val]) -> Result<Vec<Val>, String> {
     } else {
         filter
     };
-    let code = format!("{PRELUDE}{filter}");
+    let code = format!("{MODULE}{filter}");
     let program = File {
         code: code.as_str(),
         path: (),
