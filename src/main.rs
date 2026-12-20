@@ -40,6 +40,9 @@ struct Args {
     /// Use `null` as input
     #[arg(short, long)]
     null_input: bool,
+    /// Print the jq module with the tjex builtins (`include "tjex";`) and exit
+    #[arg(long)]
+    print_module: bool,
 }
 
 /// Renders to the terminal using crossterm.
@@ -161,6 +164,10 @@ impl Ui for TerminalUi {
 }
 
 fn run(args: Args) -> Result<i32, String> {
+    if args.print_module {
+        print!("{}", tjex::jq::MODULE);
+        return Ok(0);
+    }
     tjex::log::setup(args.logfile.as_deref()).map_err(|e| format!("logfile: {e}"))?;
 
     let mut tmp = TmpFiles::default();
@@ -202,6 +209,7 @@ fn run(args: Args) -> Result<i32, String> {
 
     let mut tjex = Tjex::new(config, files, &args.command, args.slurp).map_err(|e| e.msg)?;
     tjex.argv = std::env::args().collect();
+    tjex.set_jq_prelude(tjex::jq::setup_prelude());
 
     let mut ui = TerminalUi::new().map_err(|e| format!("terminal: {e}"))?;
     let code = tjex.run(&mut ui);

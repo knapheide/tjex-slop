@@ -45,6 +45,24 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### Using the tjex builtins in plain jq
+
+Filters built by tjex can use its builtins, e.g. `expand("a")` from the expand hotkeys.
+They live in the jq module [`jq/tjex.jq`](jq/tjex.jq), which works with jq, jaq and gojq.
+tjex keeps an up-to-date copy in `~/.local/share/tjex/tjex.jq` (or `$XDG_DATA_HOME/tjex/tjex.jq`), so linking that into jq's module directory makes it available everywhere and keeps it in sync with tjex:
+
+```shell
+mkdir -p ~/.jq && ln -sf ~/.local/share/tjex/tjex.jq ~/.jq/tjex.jq
+```
+
+```shell
+jq 'include "tjex"; expand("a")' example.json
+```
+
+This needs `~/.jq` to be a directory.
+If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
+`tjex --print-module` prints the module, if you would rather keep your own copy.
+
 ## Hotkeys
 
 ### Global
