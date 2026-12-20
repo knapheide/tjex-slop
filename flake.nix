@@ -48,20 +48,27 @@
 
           # Run the tests with every supported jq implementation, as CI does.
           # The tests write tjex's config file below $HOME.
+          # The tests run with tjex's own default, jq, rather than jaq, as in CI
+          # (cargo rebuilds what depends on the variable).
           preCheck = ''
+            unset TJEX_DEFAULT_JQ_COMMAND
             export TJEX_REQUIRE_ALL_JQS=1
             export HOME=$(mktemp -d)
           '';
 
           # tjex includes its jq module from the store, instead of writing a
           # copy to ~/.local/share/tjex.
-          env.TJEX_MODULE_DIR = "${placeholder "out"}/share/tjex";
+          # tjex runs jaq, unless the config sets `jq_command`.
+          env = {
+            TJEX_MODULE_DIR = "${placeholder "out"}/share/tjex";
+            TJEX_DEFAULT_JQ_COMMAND = "jaq";
+          };
 
-          # Make jq available, but after the user's PATH, so a jq (or jaq,
-          # gojq) that is already installed takes precedence.
+          # Make jaq available, but after the user's PATH, so a jaq that is
+          # already installed takes precedence.
           postInstall = ''
             install -Dm644 jq/tjex.jq $out/share/tjex/tjex.jq
-            wrapProgram $out/bin/tjex --suffix PATH : ${lib.makeBinPath [ pkgs.jq ]}
+            wrapProgram $out/bin/tjex --suffix PATH : ${lib.makeBinPath [ pkgs.jaq ]}
           '';
 
           meta = {
@@ -124,6 +131,19 @@
             module=${tjex}/share/tjex/tjex.jq
             ${lib.getExe tjex} --print-module | cmp - $module
             grep -qF ${tjex}/share/tjex ${tjex}/bin/.tjex-wrapped
+            touch $out
+          '';
+
+          # The installed tjex runs jaq by default, and the wrapper provides it.
+          default-jq = pkgs.runCommand "tjex-default-jq" { } ''
+            set -o pipefail
+            # Without a terminal, tjex fails right after writing the example
+            # config.
+            export HOME=$(mktemp -d)
+            unset XDG_CONFIG_HOME
+            ${lib.getExe tjex} -n </dev/null >/dev/null 2>&1 || true
+            grep -qF '"jq_command" = "jaq"' $HOME/.config/tjex/config.toml
+            grep -qF ${lib.getBin pkgs.jaq}/bin ${tjex}/bin/tjex
             touch $out
           '';
 
