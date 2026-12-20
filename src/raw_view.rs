@@ -749,16 +749,19 @@ impl Searchable for RawViewPanel {
             return;
         };
         self.cursor = p.y;
-        // A match that is off screen is centered, separately in each direction.
+        // Center a match line that is off screen.
         let height = self.region.height().max(1);
         if p.y < self.offset.y || p.y >= self.offset.y + height {
             self.offset.y = p.y - height / 2;
         }
+        // Scroll horizontally as little as possible to show the match.
         let width = self.region.width().max(1);
-        let len = len as i32;
-        if p.x < self.offset.x || p.x + len > self.offset.x + width {
-            // Keep the start of a match that is wider than the screen visible.
-            self.offset.x = (p.x + len / 2 - width / 2).min(p.x).max(0);
+        let end = p.x + len as i32;
+        if end > self.offset.x + width {
+            self.offset.x = end - width;
+        }
+        if p.x < self.offset.x {
+            self.offset.x = p.x;
         }
         self.clamp();
     }
@@ -846,7 +849,7 @@ mod tests {
     }
 
     #[test]
-    fn search_centers_matches_off_screen() {
+    fn search_centers_match_lines_off_screen() {
         let mut p = RawViewPanel::default();
         p.resize(Region::new(Point::ZERO, Point::new(10, 20)));
         let numbers: Vec<String> = (0..100).map(|i| i.to_string()).collect();
@@ -869,13 +872,13 @@ mod tests {
             Arc::new(RawDoc::new(serde_json::Value::String(text))),
             RawViewState::default(),
         );
+        // Horizontally, scroll only as far as necessary.
         p.show_match(Some((Point::new(0, 100), 6)));
-        assert_eq!(p.offset.x, 93);
-        // Visible: no scrolling.
+        assert_eq!(p.offset.x, 86);
         p.show_match(Some((Point::new(0, 95), 6)));
-        assert_eq!(p.offset.x, 93);
+        assert_eq!(p.offset.x, 86);
         p.show_match(Some((Point::new(0, 2), 6)));
-        assert_eq!(p.offset.x, 0);
+        assert_eq!(p.offset.x, 2);
         // The start of a match wider than the screen stays visible.
         p.show_match(Some((Point::new(0, 100), 50)));
         assert_eq!(p.offset.x, 100);

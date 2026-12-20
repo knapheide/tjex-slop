@@ -292,8 +292,8 @@ Scrolling right stops once the widest visible line fits; the horizontal offset i
 Positions are `Point`s numbered row by row, so that `x` out of range of row `y` continues in the next or previous row and `p ± (0, 1)` is the next or previous position:
 in the table, cells on screen with `-1` for the headers (the column headers are row `-1`, the row headers column `-1`), so a transposed table is searched as it is shown;
 in the raw view, (line, character) of the sanitized text, generated in chunks of `SEARCH_CHUNK` lines so that a search doesn't format the whole document at once.
-A match that is off screen is centered, separately vertically and horizontally (a match that is visible in a direction doesn't scroll in it), without scrolling past the end of the table or document; a header match only scrolls along its header.
-Ordinary cursor movement still scrolls only as far as necessary.
+A match on a row or line that is off screen is centered vertically, without scrolling past the end of the table or document; a column header match doesn't scroll vertically.
+Horizontally, and for ordinary cursor movement, the view scrolls only as far as necessary.
 A table cell matches by its full, untruncated text (`JsonCellFormatter::search_text`): integers as shown (decimal or hex), other numbers as in json.
 
 **Steps.** `ISearch` keeps a stack of steps (search string, direction, match, failing, wrapped).
