@@ -1,0 +1,11 @@
+name: Nix
+on: pull_request
+jobs:
+  flake-check:
+    name: nix flake check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@main
+      - uses: cachix/install-nix-action@v31
+      - name: Check
+        run: nix flake check -L

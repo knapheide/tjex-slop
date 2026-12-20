@@ -23,7 +23,7 @@ Changes are immediately reflected in the table panel.
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
 Press `?` (or `F1` / `M-?`, which also work in the prompt) to show an overlay with the hotkeys that are available right now.
-For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
+For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` (or `$XDG_CONFIG_HOME/tjex/config.toml`) which is automatically generated upon first invocation of tjex.
 
 ## Installation
 
@@ -45,6 +45,46 @@ or, from a local checkout:
 ```shell
 cargo install --path .
 ```
+
+### With nix
+
+The flake's package comes with jq.
+A jq (or jaq, gojq) that is already on your `PATH` takes precedence.
+
+Run tjex without installing it:
+
+```shell
+nix run github:knapheide/tjex -- example.json
+```
+
+With [home-manager](https://github.com/nix-community/home-manager), add the flake as an input `tjex` and use its module:
+
+```nix
+imports = [ inputs.tjex.homeManagerModules.default ];
+programs.tjex = {
+  enable = true;
+  settings.start_at_prompt = true; # written to config.toml
+};
+```
+
+### Using the tjex builtins in plain jq
+
+Filters built by tjex can use its builtins, e.g. `expand("a")` from the expand hotkeys.
+They live in the jq module [`jq/tjex.jq`](jq/tjex.jq), which works with jq, jaq and gojq.
+tjex keeps an up-to-date copy in `~/.local/share/tjex/tjex.jq` (or `$XDG_DATA_HOME/tjex/tjex.jq`), so linking that into jq's module directory makes it available everywhere and keeps it in sync with tjex:
+
+```shell
+mkdir -p ~/.jq && ln -sf ~/.local/share/tjex/tjex.jq ~/.jq/tjex.jq
+```
+
+```shell
+jq 'include "tjex"; expand("a")' example.json
+```
+
+This needs `~/.jq` to be a directory.
+If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
+`tjex --print-module` prints the module, if you would rather keep your own copy.
+tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-manager module links the module to `~/.jq/tjex.jq` instead.
 
 ## Hotkeys
 
@@ -142,7 +182,9 @@ cargo install --path .
 
 ## Configuration
 
-The default location for the configuration file is `~/.config/tjex/config.toml`.
+The default location for the configuration file is `$XDG_CONFIG_HOME/tjex/config.toml`, or `~/.config/tjex/config.toml` if `XDG_CONFIG_HOME` is not set.
+If that file does not exist but `~/.config/tjex/config.toml` does, the latter is used.
+A different file can be given with `--config`.
 An example configuration is automatically created when tjex is run for the first time.
 
 ### Key bindings

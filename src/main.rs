@@ -26,7 +26,7 @@ struct Args {
     /// Initial jq filter
     #[arg(short, long, default_value = "")]
     command: String,
-    /// Configuration file [default: ~/.config/tjex/config.toml]
+    /// Configuration file [default: $XDG_CONFIG_HOME/tjex/config.toml or ~/.config/tjex/config.toml]
     #[arg(long)]
     config: Option<PathBuf>,
     /// Write debug log to this file
@@ -40,6 +40,9 @@ struct Args {
     /// Use `null` as input
     #[arg(short, long)]
     null_input: bool,
+    /// Print the jq module with the tjex builtins (`include "tjex";`) and exit
+    #[arg(long)]
+    print_module: bool,
 }
 
 /// Renders to the terminal using crossterm.
@@ -161,6 +164,10 @@ impl Ui for TerminalUi {
 }
 
 fn run(args: Args) -> Result<i32, String> {
+    if args.print_module {
+        print!("{}", tjex::jq::MODULE);
+        return Ok(0);
+    }
     tjex::log::setup(args.logfile.as_deref()).map_err(|e| format!("logfile: {e}"))?;
 
     let mut tmp = TmpFiles::default();
@@ -187,13 +194,13 @@ fn run(args: Args) -> Result<i32, String> {
         }
     }
 
-    let config_path = args.config.unwrap_or_else(|| {
-        let home = std::env::var_os("HOME").unwrap_or_default();
-        PathBuf::from(home)
-            .join(".config")
-            .join("tjex")
-            .join("config.toml")
-    });
+    let config_path = args
+        .config
+        .or_else(tjex::xdg::default_config_path)
+        .unwrap_or_else(|| {
+            // Neither HOME nor XDG_CONFIG_HOME is set.
+            PathBuf::from(".config").join("tjex").join("config.toml")
+        });
     let mut config =
         Config::load_file(&config_path, &default_bindings_info()).map_err(|e| e.msg)?;
     if let Some(width) = args.max_cell_width {
@@ -202,6 +209,7 @@ fn run(args: Args) -> Result<i32, String> {
 
     let mut tjex = Tjex::new(config, files, &args.command, args.slurp).map_err(|e| e.msg)?;
     tjex.argv = std::env::args().collect();
+    tjex.set_jq_prelude(tjex::jq::setup_prelude());
 
     let mut ui = TerminalUi::new().map_err(|e| format!("terminal: {e}"))?;
     let code = tjex.run(&mut ui);
