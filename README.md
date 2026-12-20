@@ -22,7 +22,7 @@ Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
-For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
+For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` (or `$XDG_CONFIG_HOME/tjex/config.toml`) which is automatically generated upon first invocation of tjex.
 
 ## Installation
 
@@ -159,7 +159,9 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; it uses th
 
 ## Configuration
 
-The default location for the configuration file is `~/.config/tjex/config.toml`.
+The default location for the configuration file is `$XDG_CONFIG_HOME/tjex/config.toml`, or `~/.config/tjex/config.toml` if `XDG_CONFIG_HOME` is not set.
+If that file does not exist but `~/.config/tjex/config.toml` does, the latter is used.
+A different file can be given with `--config`.
 An example configuration is automatically created when tjex is run for the first time.
 
 ### Key bindings
