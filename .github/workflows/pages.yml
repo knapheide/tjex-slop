@@ -17,8 +17,10 @@ permissions:
   contents: write
   pull-requests: write
 
+# A closed pull request's run has github.ref set to the base branch, so key
+# pull request runs by number: otherwise closing one cancels main's publish.
 concurrency:
-  group: pages-${{ github.ref }}
+  group: pages-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
   cancel-in-progress: true
 
 jobs:
