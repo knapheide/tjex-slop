@@ -749,14 +749,16 @@ impl Searchable for RawViewPanel {
             return;
         };
         self.cursor = p.y;
-        // Scroll horizontally as little as possible to show the match.
-        let width = self.region.width().max(1);
-        let end = p.x + len as i32;
-        if end > self.offset.x + width {
-            self.offset.x = end - width;
+        // A match that is off screen is centered, separately in each direction.
+        let height = self.region.height().max(1);
+        if p.y < self.offset.y || p.y >= self.offset.y + height {
+            self.offset.y = p.y - height / 2;
         }
-        if p.x < self.offset.x {
-            self.offset.x = p.x;
+        let width = self.region.width().max(1);
+        let len = len as i32;
+        if p.x < self.offset.x || p.x + len > self.offset.x + width {
+            // Keep the start of a match that is wider than the screen visible.
+            self.offset.x = (p.x + len / 2 - width / 2).min(p.x).max(0);
         }
         self.clamp();
     }
@@ -765,6 +767,7 @@ impl Searchable for RawViewPanel {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::search::Searchable;
 
     fn doc(json: &str) -> RawDoc {
         RawDoc::new(serde_json::from_str(json).unwrap())
@@ -840,6 +843,42 @@ mod tests {
         assert_eq!(doc("[]").path_at(0), vec![]);
         assert_eq!(doc("3").path_at(0), vec![]);
         assert_eq!(doc(r#""x\ny""#).path_at(1), vec![]);
+    }
+
+    #[test]
+    fn search_centers_matches_off_screen() {
+        let mut p = RawViewPanel::default();
+        p.resize(Region::new(Point::ZERO, Point::new(10, 20)));
+        let numbers: Vec<String> = (0..100).map(|i| i.to_string()).collect();
+        // 102 lines: brackets around 100 numbers.
+        p.update(
+            Arc::new(doc(&format!("[{}]", numbers.join(",")))),
+            RawViewState::default(),
+        );
+        p.show_match(Some((Point::new(50, 2), 2)));
+        assert_eq!((p.cursor, p.offset.y), (50, 45));
+        // Visible: no scrolling.
+        p.show_match(Some((Point::new(53, 2), 2)));
+        assert_eq!((p.cursor, p.offset.y), (53, 45));
+        // Not past the end.
+        p.show_match(Some((Point::new(101, 0), 1)));
+        assert_eq!((p.cursor, p.offset.y), (101, 92));
+
+        let text = format!("{}needle{}", "a".repeat(100), "b".repeat(100));
+        p.update(
+            Arc::new(RawDoc::new(serde_json::Value::String(text))),
+            RawViewState::default(),
+        );
+        p.show_match(Some((Point::new(0, 100), 6)));
+        assert_eq!(p.offset.x, 93);
+        // Visible: no scrolling.
+        p.show_match(Some((Point::new(0, 95), 6)));
+        assert_eq!(p.offset.x, 93);
+        p.show_match(Some((Point::new(0, 2), 6)));
+        assert_eq!(p.offset.x, 0);
+        // The start of a match wider than the screen stays visible.
+        p.show_match(Some((Point::new(0, 100), 50)));
+        assert_eq!(p.offset.x, 100);
     }
 
     #[test]

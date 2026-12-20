@@ -768,7 +768,103 @@ impl Searchable for TablePanel {
             if p.x >= 0 {
                 self.cursor.x = p.x;
             }
-            self.clamp_cursor();
+            self.center_search_match(p);
         }
+    }
+}
+
+impl TablePanel {
+    /// Center the row and column of a search match that are off screen,
+    /// separately in each direction, without scrolling past the end of the
+    /// table. A header match only scrolls along its header.
+    fn center_search_match(&mut self, p: Point) {
+        let Some(&end) = self.offsets.last() else {
+            return;
+        };
+        let mut base = self.content_region.offset;
+        let height = self.content_region.height().max(1);
+        let width = self.content_region.width().max(1);
+        if p.y >= 0 && (p.y < base.y || p.y >= base.y + height) {
+            let max_y = (self.table.row_keys.len() as i32 - height).max(0);
+            base.y = (p.y - height / 2).clamp(0, max_y);
+        }
+        let x = p.x as usize;
+        if p.x >= 0 && x + 1 < self.offsets.len() {
+            let (start, stop) = (self.offsets[x], self.offsets[x + 1] - 1);
+            // Visible as in `clamp_cursor`.
+            if start < base.x || self.offsets[x + 1] >= base.x + width {
+                let max_x = (end - 1 - width).max(0);
+                base.x = ((start + stop) / 2 - width / 2).clamp(0, max_x).min(start);
+            }
+        }
+        self.content_region.offset = base;
+        // Clamps the cursor, and scrolls only if the centered column still doesn't fit.
+        self.clamp_cursor();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::json_table::json_to_table;
+
+    fn panel(json: &str, size: Point) -> TablePanel {
+        let mut p = TablePanel::new(10);
+        p.resize(Region::new(Point::ZERO, size));
+        p.update(json_to_table(&serde_json::from_str(json).unwrap(), 8), None);
+        p
+    }
+
+    #[test]
+    fn search_centers_rows_off_screen() {
+        let rows: Vec<String> = (0..100).map(|i| format!("{{\"a\": {i}}}")).collect();
+        // 11 rows of content below the column headers.
+        let mut p = panel(&format!("[{}]", rows.join(",")), Point::new(12, 30));
+        let base = |p: &TablePanel| p.content_region.offset.y;
+        p.show_match(Some((Point::new(50, 1), 1)));
+        assert_eq!((p.cursor.y, base(&p)), (50, 45));
+        // Visible: no scrolling.
+        p.show_match(Some((Point::new(54, 1), 1)));
+        assert_eq!((p.cursor.y, base(&p)), (54, 45));
+        // Not past the end of the table.
+        p.show_match(Some((Point::new(99, 1), 1)));
+        assert_eq!((p.cursor.y, base(&p)), (99, 89));
+        p.show_match(Some((Point::new(1, 1), 1)));
+        assert_eq!((p.cursor.y, base(&p)), (1, 0));
+        // A column header match doesn't scroll vertically.
+        p.show_match(Some((Point::new(99, 1), 1)));
+        p.show_match(Some((Point::new(-1, 1), 1)));
+        assert_eq!((p.cursor.y, base(&p)), (99, 89));
+    }
+
+    #[test]
+    fn search_centers_columns_off_screen() {
+        let cols: Vec<String> = (0..30).map(|i| format!("\"k{i:02}\": 12345")).collect();
+        let mut p = panel(&format!("[{{{}}}]", cols.join(",")), Point::new(5, 40));
+        let width = p.content_region.width();
+        let centered = |p: &TablePanel, x: usize| {
+            let base = p.content_region.offset.x;
+            let middle = (p.offsets[x] + p.offsets[x + 1] - 1) / 2;
+            assert!(p.offsets[x] >= base, "column {x} starts off screen");
+            assert!(
+                (middle - (base + width / 2)).abs() <= 1,
+                "column {x} not centered"
+            );
+        };
+        p.show_match(Some((Point::new(0, 15), 5)));
+        assert_eq!(p.cursor.x, 15);
+        centered(&p, 15);
+        // Visible: no scrolling.
+        let base = p.content_region.offset.x;
+        p.show_match(Some((Point::new(0, 16), 5)));
+        assert_eq!(p.content_region.offset.x, base);
+        // Not past the last column, which ends at the right edge.
+        p.show_match(Some((Point::new(0, 30), 5)));
+        assert_eq!(p.content_region.offset.x, p.offsets[31] - 1 - width);
+        // A row header match doesn't scroll horizontally.
+        p.show_match(Some((Point::new(0, -1), 1)));
+        assert_eq!(p.content_region.offset.x, p.offsets[31] - 1 - width);
+        p.show_match(Some((Point::new(0, 0), 3)));
+        assert_eq!(p.content_region.offset.x, 0);
     }
 }
