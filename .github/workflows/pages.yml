@@ -1,0 +1,107 @@
+name: Pages
+
+# Publishes the web frontend (web/dist/tjex.html) to the gh-pages branch:
+#   main            → https://<owner>.github.io/<repo>/
+#   pull request N  → https://<owner>.github.io/<repo>/pr-preview/pr-N/
+# A PR preview is linked in a comment on the PR and removed when it closes.
+# Needs Settings → Pages → Source: "Deploy from a branch", branch gh-pages.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, reopened, synchronize, closed]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+# A closed pull request's run has github.ref set to the base branch, so key
+# pull request runs by number: otherwise closing one cancels main's publish.
+concurrency:
+  group: pages-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    # Pull requests from forks can't write to this repository.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@main
+      - name: Install Rust
+        if: github.event.action != 'closed'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        if: github.event.action != 'closed'
+        with:
+          workspaces: web
+      - name: Build the page
+        if: github.event.action != 'closed'
+        # The release (main) starts with a null input, previews with the sample.
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then node web/build.mjs; else node web/build.mjs --release; fi
+          mkdir site
+          cp web/dist/tjex.html site/index.html
+      - name: Publish main
+        if: github.event_name != 'pull_request'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: site
+          branch: gh-pages
+          clean-exclude: pr-preview/
+          force: false
+      # PR previews: what rossjrw/pr-preview-action does, but with current
+      # (Node 24) versions of the actions it uses.
+      - name: Preview URL
+        if: github.event_name == 'pull_request'
+        id: preview
+        env:
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+          PR: ${{ github.event.number }}
+          ACTION: ${{ github.event.action }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          url="https://${OWNER,,}.github.io/$REPO/pr-preview/pr-$PR/"
+          if [ "$ACTION" = closed ]; then
+            message="Preview removed: the pull request was closed."
+          else
+            message="Preview: $url"$'\n\n'"Built from $SHA; GitHub Pages may take a minute to deploy it."
+          fi
+          {
+            echo "dir=pr-preview/pr-$PR"
+            echo "message<<EOF"
+            echo "$message"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          mkdir -p empty
+      - name: Publish the PR preview
+        if: github.event_name == 'pull_request' && github.event.action != 'closed'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: site
+          branch: gh-pages
+          target-folder: ${{ steps.preview.outputs.dir }}
+          commit-message: Deploy preview for PR ${{ github.event.number }}
+          force: false
+      - name: Remove the PR preview
+        if: github.event_name == 'pull_request' && github.event.action == 'closed'
+        uses: JamesIves/github-pages-deploy-action@v4
+        with:
+          folder: empty
+          branch: gh-pages
+          target-folder: ${{ steps.preview.outputs.dir }}
+          commit-message: Remove preview for PR ${{ github.event.number }}
+          force: false
+      - name: Link the preview on the PR
+        if: github.event_name == 'pull_request'
+        uses: marocchino/sticky-pull-request-comment@v4
+        with:
+          header: pr-preview
+          message: ${{ steps.preview.outputs.message }}

@@ -1,14 +1,16 @@
 //! Running jq (or a compatible implementation) in the background.
 
-use std::fs::{self, File};
-use std::io::{self, Read, Write};
-use std::path::{Path, PathBuf};
+use std::fs::File;
+use std::io::{self, Read};
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
+#[cfg(feature = "cli")]
+use std::{fs, io::Write, path::Path};
 
 use regex::Regex;
 use serde_json::Value;
@@ -55,8 +57,9 @@ pub fn default_module_dir() -> Option<PathBuf> {
 }
 
 /// Write [`MODULE`] to `dir`, unless it is already there with the same
-/// content. The file is replaced atomically, so that concurrently running
+/// content (terminal application only: it needs `tempfile`). The file is replaced atomically, so that concurrently running
 /// tjex instances (or a jq reading it) never see a partial file.
+#[cfg(feature = "cli")]
 pub fn install_module(dir: &Path) -> io::Result<()> {
     let path = dir.join(MODULE_FILE);
     if fs::read(&path).is_ok_and(|content| content == MODULE.as_bytes()) {
@@ -85,6 +88,7 @@ pub const INSTALLED_MODULE_DIR: Option<&str> = option_env!("TJEX_MODULE_DIR");
 /// Include the module from [`INSTALLED_MODULE_DIR`], if tjex was built with
 /// one. Otherwise install the module into [`default_module_dir`] and include
 /// it from there, falling back to [`Prelude::Inline`] if that fails.
+#[cfg(feature = "cli")]
 pub fn setup_prelude() -> Prelude {
     if let Some(dir) = INSTALLED_MODULE_DIR.filter(|d| !d.is_empty()) {
         return Prelude::Include(PathBuf::from(dir));
@@ -447,6 +451,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(feature = "cli")]
     fn install_module_writes_and_updates() {
         let dir = tempfile::tempdir().unwrap();
         let module_dir = dir.path().join("nested").join("tjex");

@@ -10,16 +10,14 @@ use crate::bindings::{FunctionInfo, KeyBindings};
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
 use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
-use crate::jq::{
-    Jq, JqResult, PENDING_MESSAGE, append_filter, append_selector, key_to_selector,
-    keys_to_selector, standalone_selector,
-};
-use crate::json::{dumps, dumps_str};
+use crate::jq::{Jq, JqResult, PENDING_MESSAGE, append_selector, keys_to_selector};
+use crate::json::dumps;
 use crate::json_table::TableKey;
 use crate::log;
 use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
+use crate::table_actions::{KeepCursor, rewrite_prompt, rewrites_prompt};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
 use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
 
@@ -321,14 +319,6 @@ impl Tjex {
         self.raw_view.active = active == Active::RawView;
     }
 
-    fn prompt_append(&mut self, command: &str, cursor: Option<TableState>) {
-        let new_prompt = append_filter(&self.prompt.content(), command);
-        if let Some(cursor) = cursor {
-            self.table_cursor_history.insert(new_prompt.clone(), cursor);
-        }
-        self.prompt.set_content(&new_prompt);
-    }
-
     fn append_history(&self) -> Event {
         let mut cmd = vec!["tjex".to_string()];
         let mut skip = false;
@@ -437,22 +427,11 @@ impl Tjex {
         if self.table.do_action(action) {
             return Ok(None);
         }
-        let not_iterable = || TjexError::new("Not an array or object");
         match action {
             CopyContent => {
                 let value = self.jq.run_plain(None)?;
                 self.config.do_copy(&dumps(&value))?;
                 return Ok(Some(Event::Status("Copied.".to_string())));
-            }
-            EnterCell => {
-                let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
-                self.prompt
-                    .set_content(&append_selector(&self.prompt.content(), &selector));
-            }
-            EnterRow => {
-                let selector = keys_to_selector(&[self.table.row_key()?]);
-                self.prompt
-                    .set_content(&append_selector(&self.prompt.content(), &selector));
             }
             CopyCellContent => {
                 let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
@@ -465,70 +444,26 @@ impl Tjex {
                     .run_plain(Some(&append_selector(command, &selector)))?;
                 return self.copy_json(&value);
             }
-            ExpandRow => {
-                let key = self.table.row_key()?;
-                let filter = format!("expand({})", key_json(key).ok_or_else(not_iterable)?);
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            ExpandCol => {
-                let key = self.table.col_key()?;
-                let filter = format!(
-                    "map_values(expand({}))",
-                    key_json(key).ok_or_else(not_iterable)?
-                );
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            ExpandAllRows => {
-                self.prompt_append("expand_all", Some(self.table.state()));
-            }
-            ExpandAllCols => {
-                self.prompt_append("map_values(expand_all)", Some(self.table.state()));
-            }
-            DeleteRow => {
-                let key = self.table.row_key()?;
-                let filter = format!("delkey({})", key_json(key).ok_or_else(not_iterable)?);
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            DeleteCol => {
-                let key = self.table.col_key()?;
-                let filter = format!(
-                    "map_values(delkey({}))",
-                    key_json(key).ok_or_else(not_iterable)?
-                );
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            SelectCol => {
-                let key = self.table.col_key()?;
-                if *key == TableKey::Undefined {
-                    return Err(not_iterable());
-                }
-                let filter = format!("map_values({})", standalone_selector(&key_to_selector(key)));
-                self.prompt_append(&filter, Some(self.table.state().row_only()));
-            }
-            SortByCol => {
-                if !matches!(self.table.row_key()?, TableKey::Int(_)) {
-                    return Err(TjexError::new("Not an array"));
-                }
-                let key = self.table.col_key()?;
-                if *key == TableKey::Undefined {
-                    self.prompt
-                        .set_content(&append_filter(&self.prompt.content(), "sort"));
-                } else {
-                    let filter = format!("sort_by({})", standalone_selector(&key_to_selector(key)));
-                    self.prompt_append(&filter, Some(self.table.state().col_only()));
-                }
-            }
-            TransposeData => {
-                // The data cell (r, c) moves to (c, r). Column 0 holds the
-                // row summaries and is not data, so the indices shift by one.
+            action if rewrites_prompt(action) => {
+                let (row, col) = (self.table.row_key()?, self.table.col_key()?);
+                let rewrite = rewrite_prompt(action, &self.prompt.content(), row, col)?;
                 let state = self.table.state();
-                let cursor = Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1);
-                let state = TableState {
-                    cursor,
-                    content_base: Point::ZERO,
-                    ..state
+                let state = match rewrite.keep_cursor {
+                    KeepCursor::Nothing => None,
+                    KeepCursor::All => Some(state),
+                    KeepCursor::Row => Some(state.row_only()),
+                    KeepCursor::Col => Some(state.col_only()),
+                    KeepCursor::Transposed => Some(TableState {
+                        cursor: Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1),
+                        content_base: Point::ZERO,
+                        ..state
+                    }),
                 };
-                self.prompt_append("transp", Some(state));
+                if let Some(state) = state {
+                    self.table_cursor_history
+                        .insert(rewrite.prompt.clone(), state);
+                }
+                self.prompt.set_content(&rewrite.prompt);
             }
             _ => unreachable!("handled by TablePanel::do_action"),
         }
@@ -731,15 +666,6 @@ impl Tjex {
 
             ui.idle();
         }
-    }
-}
-
-/// JSON representation of a key, as used in `expand(...)`.
-fn key_json(key: &TableKey) -> Option<String> {
-    match key {
-        TableKey::Undefined => None,
-        TableKey::Int(i) => Some(i.to_string()),
-        TableKey::Str(s) => Some(dumps_str(s)),
     }
 }
 

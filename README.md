@@ -46,6 +46,11 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### In the browser
+
+`web/` builds a single self-contained HTML file that runs tjex (with jaq instead of jq) entirely in the browser, via WebAssembly.
+Try it at <https://knapheide.github.io/tjex-slop/>, or see [web/README.md](web/README.md).
+
 ### With nix
 
 The flake's package comes with [jaq](https://github.com/01mf02/jaq) and uses it by default.

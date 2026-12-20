@@ -10,14 +10,25 @@ homepage = "https://github.com/knapheide/tjex"
 repository = "https://github.com/knapheide/tjex"
 rust-version = "1.85"
 
+[features]
+default = ["cli"]
+# The terminal application. Without it, only the core library is built
+# (e.g. for the WebAssembly frontend in `web/`).
+cli = ["dep:clap", "dep:crossterm", "dep:tempfile"]
+
+[[bin]]
+name = "tjex"
+path = "src/main.rs"
+required-features = ["cli"]
+
 [dependencies]
-clap = { version = "4", features = ["derive"] }
-crossterm = "0.29"
+clap = { version = "4", features = ["derive"], optional = true }
+crossterm = { version = "0.29", optional = true }
 indexmap = { version = "2", features = ["serde"] }
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision", "preserve_order"] }
-tempfile = "3"
+tempfile = { version = "3", optional = true }
 toml = "0.9"
 
 [dev-dependencies]
