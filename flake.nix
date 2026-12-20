@@ -127,6 +127,68 @@
             touch $out
           '';
 
+          # Evaluate the home-manager module against stand-ins for the
+          # home-manager options it sets, and make sure tjex reads the config
+          # it generates.
+          home-manager =
+            let
+              files = lib.mkOption {
+                type = lib.types.attrsOf (
+                  lib.types.submodule { options.source = lib.mkOption { type = lib.types.path; }; }
+                );
+                default = { };
+              };
+              eval =
+                cfg:
+                (lib.evalModules {
+                  modules = [
+                    self.homeManagerModules.default
+                    {
+                      options.home.packages = lib.mkOption {
+                        type = lib.types.listOf lib.types.package;
+                        default = [ ];
+                      };
+                      options.home.file = files;
+                      options.xdg.configFile = files;
+                      config._module.args.pkgs = pkgs;
+                      config.programs.tjex = {
+                        enable = true;
+                      }
+                      // cfg;
+                    }
+                  ];
+                }).config;
+              full = eval {
+                settings = {
+                  start_at_prompt = true;
+                  bindings.global."C-x" = "quit";
+                };
+              };
+              bare = eval { linkModule = false; };
+              bad = eval { settings.bindings.global."C-x" = "no_such_function"; };
+              configFile = c: c.xdg.configFile."tjex/config.toml".source;
+            in
+            assert full.home.packages == [ tjex ];
+            assert full.home.file.".jq/tjex.jq".source == "${tjex}/share/tjex/tjex.jq";
+            assert !(bare.home.file ? ".jq/tjex.jq");
+            assert !(bare.xdg.configFile ? "tjex/config.toml");
+            pkgs.runCommand "tjex-home-manager" { } ''
+              set -o pipefail
+              # Run tjex with $1 as $XDG_CONFIG_HOME/tjex/config.toml and print
+              # its error message. Without a terminal, tjex fails right after
+              # loading the config.
+              run() {
+                dir=$(mktemp -d)
+                mkdir -p $dir/xdg/tjex
+                cp $1 $dir/xdg/tjex/config.toml
+                HOME=$dir/home XDG_CONFIG_HOME=$dir/xdg ${lib.getExe tjex} -n </dev/null 2>&1 >/dev/null || true
+                test ! -e $dir/home/.config/tjex/config.toml
+              }
+              run ${configFile full} | tee /dev/stderr | grep "terminal:" >/dev/null
+              run ${configFile bad} | tee /dev/stderr | grep -F 'Unknown function "no_such_function"' >/dev/null
+              touch $out
+            '';
+
           clippy = tjex.overrideAttrs (old: {
             pname = "tjex-clippy";
             nativeBuildInputs = old.nativeBuildInputs ++ [ pkgs.clippy ];
@@ -141,6 +203,8 @@
           });
         }
       );
+
+      homeManagerModules.default = import ./nix/home-manager.nix self;
 
       formatter = forAllSystems (pkgs: pkgs.nixfmt);
     };
