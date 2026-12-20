@@ -1070,6 +1070,16 @@ function wire() {
   g.addEventListener("focus", draw);
   g.addEventListener("blur", draw);
   document.addEventListener("keydown", tableKeydown);
+  // The mouse's back and forward buttons undo and redo, instead of leaving
+  // the page (which would lose the session). Browsers navigate on mouseup.
+  const historyButton = (e) => (e.button === 3 ? "undo" : e.button === 4 ? "redo" : null);
+  window.addEventListener("mousedown", (e) => { if (historyButton(e)) e.preventDefault(); });
+  window.addEventListener("mouseup", (e) => {
+    const name = historyButton(e);
+    if (!name) return;
+    e.preventDefault();
+    if (!$("pastedlg").open && S.editor && S.prompt) handle(S.editor.call({ op: "call", panel: "global", name }));
+  });
 
   g.addEventListener("focus", () => (S.panel = "table"));
   const raw = $("raw");
