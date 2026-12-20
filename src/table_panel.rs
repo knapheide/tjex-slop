@@ -264,7 +264,7 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         SearchForward,
     );
     b.add(
-        &["C-r", "?"],
+        &["C-r"],
         "search_backward",
         Some("Search backward for plain text in the cells and headers, as you type."),
         SearchBackward,

@@ -9,6 +9,7 @@ use serde_json::Value;
 use crate::bindings::{FunctionInfo, KeyBindings};
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
+use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
 use crate::jq::{
     Jq, JqResult, PENDING_MESSAGE, append_filter, append_selector, key_to_selector,
     keys_to_selector, standalone_selector,
@@ -49,6 +50,7 @@ pub enum GlobalAction {
     AddToHistory,
     Reload,
     ToggleRawView,
+    Help,
 }
 
 pub fn global_bindings() -> KeyBindings<GlobalAction> {
@@ -85,6 +87,12 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         ),
         ToggleRawView,
     );
+    b.add(
+        &["?", "KEY_F(1)", "M-?"],
+        "help",
+        Some("Show the hotkeys that are available right now"),
+        Help,
+    );
     b
 }
 
@@ -96,12 +104,13 @@ pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
         ("table", table_bindings().info()),
         ("raw_view", raw_view_bindings().info()),
         ("search", search_bindings().info()),
+        ("help", help_bindings().info()),
     ]
 }
 
 /// The hotkey tables as included in the README.
 pub fn hotkey_table() -> String {
-    let [global, prompt, table, raw_view, search]: [_; 5] = default_bindings_info()
+    let [global, prompt, table, raw_view, search, help]: [_; 6] = default_bindings_info()
         .into_iter()
         .map(|(_, info)| info)
         .collect::<Vec<_>>()
@@ -113,6 +122,7 @@ pub fn hotkey_table() -> String {
         ("In Table", table),
         ("In Raw View", raw_view),
         ("While Searching", search),
+        ("In Help", help),
     ])
 }
 
@@ -194,6 +204,9 @@ pub struct Tjex {
     search: Option<ActiveSearch>,
     /// The search string of the last search, for searching again.
     last_search: String,
+    help_bindings: KeyBindings<HelpAction>,
+    /// The help overlay, while it is open.
+    help: Option<HelpOverlay>,
 }
 
 impl Tjex {
@@ -232,12 +245,19 @@ impl Tjex {
             search_bindings: search_bindings(),
             search: None,
             last_search: String::new(),
+            help_bindings: help_bindings(),
+            help: None,
         };
         tjex.table.highlight_background = tjex.config.highlight_background;
         tjex.table.search_background = tjex.config.search_background;
         tjex.raw_view.search_background = tjex.config.search_background;
         tjex.apply_config_bindings()?;
         Ok(tjex)
+    }
+
+    /// Set how the tjex builtins are made available to jq filters.
+    pub fn set_jq_prelude(&mut self, prelude: crate::jq::Prelude) {
+        self.jq.set_prelude(prelude);
     }
 
     fn apply_config_bindings(&mut self) -> Result<()> {
@@ -249,6 +269,7 @@ impl Tjex {
                     "table" => self.table_bindings.bind(key, function),
                     "raw_view" => self.raw_view_bindings.bind(key, function),
                     "search" => self.search_bindings.bind(key, function),
+                    "help" => self.help_bindings.bind(key, function),
                     _ => Err(format!("Unknown panel {panel:?}")),
                 };
                 result.map_err(|e| TjexError::new(format!("bindings.{panel}: {e}")))?;
@@ -273,6 +294,9 @@ impl Tjex {
         let h = self.status_detail_height;
         self.status_detail
             .resize(screen.sub(Point::new(size.y - 2 - h, 0), Point::new(h, size.x)));
+        if let Some(help) = &mut self.help {
+            help.resize(screen.sub(Point::ZERO, Point::new(size.y - 2, size.x)));
+        }
     }
 
     pub fn set_status(&mut self, msg: &str) {
@@ -437,6 +461,7 @@ impl Tjex {
             GlobalAction::Redo => self.prompt.redo(),
             GlobalAction::AddToHistory => return Ok(Some(self.append_history())),
             GlobalAction::Reload => self.jq.update(&self.prompt.content(), true),
+            GlobalAction::Help => self.open_help(),
         }
         Ok(None)
     }
@@ -650,6 +675,52 @@ impl Tjex {
         None
     }
 
+    /// Open the help overlay with the hotkeys of the active panel and the
+    /// global hotkeys that reach their function from it.
+    fn open_help(&mut self) {
+        let (name, panel) = match self.active {
+            Active::Table => ("Table", self.table_bindings.info()),
+            Active::Prompt => ("Prompt", self.prompt_bindings.info()),
+            Active::RawView => ("Raw View", self.raw_view_bindings.info()),
+        };
+        let (panel, global) =
+            available_bindings(panel, self.bindings.info(), self.active == Active::Prompt);
+        let mut sections = vec![(name, panel)];
+        if self.active != Active::Prompt {
+            sections.push(("While Searching", self.search_bindings.info()));
+        }
+        sections.push(("Global", global));
+        let footer = self
+            .help_bindings
+            .info()
+            .into_iter()
+            .find(|f| f.name == "close")
+            .and_then(|f| f.keys.first().map(|k| format!("{}: close", display_key(k))))
+            .unwrap_or_default();
+        self.help = Some(HelpOverlay::new("Hotkeys", &footer, &sections));
+        self.resize();
+    }
+
+    /// Handle a key press while the help overlay is open. Keys that the help
+    /// bindings don't know only work if they are bound to `help` (closes the
+    /// overlay) or `quit` globally. Returns true if tjex should quit.
+    fn help_handle_key(&mut self, key: &str) -> bool {
+        let Some(help) = &mut self.help else {
+            return false;
+        };
+        match self.help_bindings.get(key) {
+            Some(HelpAction::Close) => self.help = None,
+            Some(action) => help.do_action(action),
+            None => match self.bindings.get(key) {
+                Some(GlobalAction::Help) => self.help = None,
+                Some(GlobalAction::Quit) => return true,
+                _ if key == "KEY_RESIZE" => self.resize(),
+                _ => {}
+            },
+        }
+        false
+    }
+
     /// Let the active panel handle a key press.
     fn panel_handle_key(&mut self, key: String) -> Result<Option<Event>> {
         match self.active {
@@ -686,6 +757,9 @@ impl Tjex {
         let Some(key) = self.search_handle_key(key) else {
             return Ok(false);
         };
+        if self.help.is_some() {
+            return Ok(self.help_handle_key(&key));
+        }
         let Some(event) = self.panel_handle_key(key)? else {
             return Ok(false);
         };
@@ -741,14 +815,16 @@ impl Tjex {
             let (first, last, len) = self.raw_view.position();
             let text = format!(" {first}-{last}/{len}");
             let width = text.chars().count() as i32;
-            if prompt_width + width > size.x {
-                return;
+            if prompt_width + width <= size.x {
+                let region = Region::new(
+                    Point::new(size.y - 1, (size.x - width).max(0)),
+                    Point::new(1, width),
+                );
+                region.putstr(screen, Point::ZERO, &text, A_DIM);
             }
-            let region = Region::new(
-                Point::new(size.y - 1, (size.x - width).max(0)),
-                Point::new(1, width),
-            );
-            region.putstr(screen, Point::ZERO, &text, A_DIM);
+        }
+        if let Some(help) = &self.help {
+            help.draw(screen);
         }
     }
 

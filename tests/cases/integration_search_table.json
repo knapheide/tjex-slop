@@ -1,5 +1,5 @@
 {
-  "description": "C-s and / search the table as you type, C-r and ? backwards; the cursor jumps to the matching cell, which gets the search background.\nC-s / C-r go to the next / previous match; after a failing search they wrap around.\nBackspace undoes a step (a character or a jump). C-g first removes what doesn't match, a second C-g cancels and puts the cursor back.\nLowercase text matches either case, text with an uppercase letter only itself. Enter ends the search with the cursor at the match.\nA match in a header moves the cursor only along that header's row or column. Other keys end the search and do what they usually do.\nC-s with an empty search string searches for the previous one again, also in the transposed table.",
+  "description": "C-s and / search the table as you type, C-r backwards; the cursor jumps to the matching cell, which gets the search background.\nC-s / C-r go to the next / previous match; after a failing search they wrap around.\nBackspace undoes a step (a character or a jump). C-g first removes what doesn't match, a second C-g cancels and puts the cursor back.\nLowercase text matches either case, text with an uppercase letter only itself. Enter ends the search with the cursor at the match.\nA match in a header moves the cursor only along that header's row or column. Other keys end the search and do what they usually do.\nC-s with an empty search string searches for the previous one again, also in the transposed table.",
   "screen_shape": [
     8,
     40
@@ -417,7 +417,7 @@
     },
     {
       "op": "input",
-      "key": "?"
+      "key": "C-r"
     },
     {
       "op": "type",

@@ -27,12 +27,12 @@ This has three consequences that shape the whole design:
 | `main.rs` | CLI parsing, input preparation, config loading, the crossterm `TerminalUi`. |
 | `app.rs` | `Tjex`: the main loop, panel layout, key dispatch, and every action that rewrites the prompt. Defines the `Ui` trait. |
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
-| `resources/builtins.jq` | A jq prelude prepended to every filter (`expand`, `expand_all`, `delkey`, `transp`, `is_iterable`). |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
 | `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
 | `search.rs` | Emacs-style incremental search (`ISearch`, `Matcher`) over any panel that implements `Searchable` (table and raw view), and the search key bindings. |
+| `help.rs` | The help overlay: which hotkeys are available in the active panel (global keys minus those shadowed by the panel or by text input in the prompt), laid out in a scrollable box, and its own key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
@@ -41,10 +41,12 @@ This has three consequences that shape the whole design:
 | `bindings.rs` | Generic `KeyBindings<A>`: key name → named function → action enum. |
 | `config.rs` | `config.toml` loading, generating the commented example config, clipboard copy, README hotkey tables. |
 | `tempfiles.rs`, `log.rs`, `error.rs`, `point.rs` | Small utilities. |
+| `../jq/tjex.jq` | The tjex builtins (`expand`, `expand_all`, `delkey`, `transp`, `is_iterable`) as a jq module, embedded into the binary. |
 
 ## 3. Startup (`main.rs`)
 
 1. Parse arguments with clap (`file…`, `--command`, `--slurp`, `--null-input`, `--max-cell-width`, `--config`, `--logfile`).
+   `--print-module` prints the builtins module and exits.
 2. **Normalise inputs to regular files.** jq is re-run on every prompt change, so the input must be re-readable:
    * `--null-input` replaces the inputs with a temp file containing `null`.
    * With no files, stdin is read to the end into a temp file (an error if stdin is a terminal).
@@ -54,6 +56,7 @@ This has three consequences that shape the whole design:
 3. Load `~/.config/tjex/config.toml`.
    If it does not exist, an example config is written there (every option and every default binding, commented out) and defaults are used.
 4. Construct `Tjex`, which also applies the config's key rebindings.
+   Then set up the builtins module (`jq::setup_prelude`, see §5).
 5. Enter raw mode and the alternate screen (`TerminalUi::new`).
    A panic hook restores the terminal so a crash doesn't leave the shell unusable.
 6. `Tjex::run` until quit, then restore the terminal and exit.
@@ -93,15 +96,28 @@ This is what makes the full application testable headlessly (§13).
 For a prompt `F`, tjex runs:
 
 ```
-<jq_command> [--slurp] '<contents of builtins.jq><F or ".">'
+<jq_command> [--slurp] 'include "tjex" {search: "<module dir>"}; <F or ".">'
 ```
 
 with all input files concatenated onto jq's **stdin** (a feeder thread copies them in sequence).
 `--slurp` is added if the user asked for it *or* if more than one input file was given, so multiple files always appear as one array.
 Feeding via stdin rather than file arguments is what keeps this behaviour consistent across jq, jaq and gojq.
 
-The prelude (`builtins.jq`) defines `expand($key)` and `expand_all`, used by the table's expand actions, `delkey($key)`, used by the delete actions to remove a key while keeping the order of the other keys (jaq's `del` can reorder them), and `transp`, used by `transpose_data` (`T`) to swap the data's rows and columns.
-Because it is textually prepended, it works with any jq implementation without module support.
+### The builtins module
+
+`jq/tjex.jq` defines `expand($key)` and `expand_all`, used by the table's expand actions, `delkey($key)`, used by the delete actions to remove a key while keeping the order of the other keys (jaq's `del` can reorder them), and `transp`, used by `transpose_data` (`T`) to swap the data's rows and columns.
+It is embedded into the binary (`jq::MODULE`) and made available to every filter according to a `Prelude`:
+
+* `Prelude::Include(dir)`: at startup, `jq::setup_prelude` writes the module to `$XDG_DATA_HOME/tjex/tjex.jq` (default `~/.local/share/tjex/tjex.jq`), only if the file is missing or differs, replacing it atomically.
+  Filters then start with `include "tjex" {search: "<dir>"};`.
+  The absolute search path in the directive, rather than `-L`, leaves jq's default module search path alone, so the user's own `import`s still work.
+  Since `import` and `include` must come first in a jq program, a prompt that starts with one works too.
+  Because the file always matches the running binary, users can symlink it into `~/.jq/` to use the builtins from plain jq (see README).
+* `Prelude::Inline`: the module text is prepended to the filter.
+  This is the fallback if the file cannot be written, and the default of `Jq` (and thus of `Tjex` constructed in tests, unless they call `set_jq_prelude`).
+  Prompts starting with `import`/`include` fail in this mode.
+
+`include` with a `search` path works the same in jq, jaq and gojq (`tests/jq_module.rs`).
 
 jq's stdout is parsed as **a single JSON value**.
 If a filter produces multiple outputs, parsing fails and the error is shown in the status line — the user is expected to wrap such filters in `[...]`.
@@ -268,7 +284,8 @@ Scrolling right stops once the widest visible line fits; the horizontal offset i
 
 ## 8a. Search (`search.rs`)
 
-`C-s` / `/` and `C-r` / `?` start an incremental search in the table or the raw view, like Emacs' isearch.
+`C-s` / `/` and `C-r` start an incremental search in the table or the raw view, like Emacs' isearch.
+(`?` is left to the help overlay.) The help overlay of the table and the raw view also lists the keys that work while searching.
 `Tjex::search` holds the running search and where the cursor was (`SearchOrigin`), so that cancelling can go back there.
 
 **Panels.** A `Searchable` panel finds the first match from a position, without wrapping, and shows a match (moves its cursor there and highlights it with `search_background`).
@@ -327,9 +344,13 @@ This keeps config files from the Python version valid.
 0. While a search is running, its bindings and typed characters come first (§8a).
 1. The active panel's bindings are consulted (prompt, table or raw view).
    In the prompt, an unbound printable character is inserted.
-2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view).
+2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view, help).
 
 This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
+
+While the help overlay is open, it takes every key first: its own `[bindings.help]` scroll or close it, a key bound to the global `help` closes it, one bound to `quit` quits, and everything else is ignored.
+The overlay lists what this dispatch would do right now: the active panel's functions, then the global ones with the keys removed that step 1 already consumes (a panel binding of the same key, or text input in the prompt).
+It is built from the effective bindings, so config rebinds show up.
 
 Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status` messages are shown in the status line rather than aborting.
 

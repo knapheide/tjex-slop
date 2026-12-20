@@ -488,7 +488,7 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
         SearchForward,
     );
     b.add(
-        &["C-r", "?"],
+        &["C-r"],
         "search_backward",
         Some("Search backward for plain text, as you type."),
         SearchBackward,

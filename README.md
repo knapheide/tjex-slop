@@ -20,10 +20,11 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
-`C-s` (or `/`) searches the table or raw view for plain text as you type, `C-r` (or `?`) backwards, like Emacs' incremental search.
+`C-s` (or `/`) searches the table or raw view for plain text as you type, `C-r` backwards, like Emacs' incremental search.
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
-For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
+Press `?` (or `F1` / `M-?`, which also work in the prompt) to show an overlay with the hotkeys that are available right now.
+For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` (or `$XDG_CONFIG_HOME/tjex/config.toml`) which is automatically generated upon first invocation of tjex.
 
 ## Installation
 
@@ -46,6 +47,46 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### With nix
+
+The flake's package comes with jq.
+A jq (or jaq, gojq) that is already on your `PATH` takes precedence.
+
+Run tjex without installing it:
+
+```shell
+nix run github:knapheide/tjex -- example.json
+```
+
+With [home-manager](https://github.com/nix-community/home-manager), add the flake as an input `tjex` and use its module:
+
+```nix
+imports = [ inputs.tjex.homeManagerModules.default ];
+programs.tjex = {
+  enable = true;
+  settings.start_at_prompt = true; # written to config.toml
+};
+```
+
+### Using the tjex builtins in plain jq
+
+Filters built by tjex can use its builtins, e.g. `expand("a")` from the expand hotkeys.
+They live in the jq module [`jq/tjex.jq`](jq/tjex.jq), which works with jq, jaq and gojq.
+tjex keeps an up-to-date copy in `~/.local/share/tjex/tjex.jq` (or `$XDG_DATA_HOME/tjex/tjex.jq`), so linking that into jq's module directory makes it available everywhere and keeps it in sync with tjex:
+
+```shell
+mkdir -p ~/.jq && ln -sf ~/.local/share/tjex/tjex.jq ~/.jq/tjex.jq
+```
+
+```shell
+jq 'include "tjex"; expand("a")' example.json
+```
+
+This needs `~/.jq` to be a directory.
+If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
+`tjex --print-module` prints the module, if you would rather keep your own copy.
+tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-manager module links the module to `~/.jq/tjex.jq` instead.
+
 ## Hotkeys
 
 ### Global
@@ -58,6 +99,7 @@ cargo install --path .
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
 | `g` <br> `\n` <br> `C-g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
+| `?` <br> `KEY_F(1)` <br> `M-?` | help | Show the hotkeys that are available right now |
 
 ### In Prompt
 | Key | Function | Description |
@@ -113,7 +155,7 @@ cargo install --path .
 | `T` | transpose_data | Transpose the data by appending transp to the jq prompt: .[r][c] becomes .[c][r]. Missing cells become null in arrays.  |
 | `h` | highlight_cross | Toggle: highlight the row and column of the selected cell with the background color highlight_background.  |
 | `C-s` <br> `/` | search_forward | Search forward for plain text in the cells and headers, as you type. Upper and lower case match each other unless the text contains an uppercase letter.  |
-| `C-r` <br> `?` | search_backward | Search backward for plain text in the cells and headers, as you type. |
+| `C-r` | search_backward | Search backward for plain text in the cells and headers, as you type. |
 
 ### In Raw View
 | Key | Function | Description |
@@ -130,7 +172,7 @@ cargo install --path .
 | `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
 | `C-s` <br> `/` | search_forward | Search forward for plain text, as you type. Upper and lower case match each other unless the text contains an uppercase letter.  |
-| `C-r` <br> `?` | search_backward | Search backward for plain text, as you type. |
+| `C-r` | search_backward | Search backward for plain text, as you type. |
 
 ### While Searching
 | Key | Function | Description |
@@ -141,9 +183,22 @@ cargo install --path .
 | `C-g` <br> `ESC` | cancel | If the search is failing, remove the characters that don't match. Otherwise end the search and move the cursor back to where it started.  |
 | `KEY_BACKSPACE` | delete_char | Undo the last step: remove the last character, or go back to the previous match |
 
+### In Help
+| Key | Function | Description |
+| --- | --- | --- |
+| `KEY_UP` <br> `p` <br> `C-p` | up |  |
+| `KEY_DOWN` <br> `n` <br> `C-n` | down |  |
+| `KEY_NPAGE` | next_page |  |
+| `KEY_PPAGE` | prev_page |  |
+| `M-<` <br> `KEY_HOME` | first | Jump to the top |
+| `M->` <br> `KEY_END` | last | Jump to the bottom |
+| `ESC` <br> `q` <br> `?` <br> `KEY_F(1)` <br> `M-?` | close | Close the help overlay |
+
 ## Configuration
 
-The default location for the configuration file is `~/.config/tjex/config.toml`.
+The default location for the configuration file is `$XDG_CONFIG_HOME/tjex/config.toml`, or `~/.config/tjex/config.toml` if `XDG_CONFIG_HOME` is not set.
+If that file does not exist but `~/.config/tjex/config.toml` does, the latter is used.
+A different file can be given with `--config`.
 An example configuration is automatically created when tjex is run for the first time.
 
 ### Key bindings

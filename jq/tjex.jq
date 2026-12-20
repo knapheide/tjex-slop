@@ -1,3 +1,10 @@
+# tjex builtins, usable as a jq module (jq, jaq and gojq):
+#
+#   jq 'include "tjex"; expand("a")'
+#
+# tjex embeds this file and keeps a copy in ~/.local/share/tjex/tjex.jq.
+# See the README for how to make it available to plain jq.
+
 def is_iterable:
   type | in({"object":1, "array":1});
 

@@ -5,7 +5,7 @@ mod common;
 use serde_json::Value;
 
 use common::*;
-use tjex::jq::PRELUDE;
+use tjex::jq::MODULE;
 
 /// (input, expected output). Together these cover every combination of the
 /// input's container type and its rows' container types (arrays, objects,
@@ -76,7 +76,7 @@ fn check(program: &str) {
         return;
     }
     for (input, expected) in CASES {
-        let out = run_program(program, &format!("{PRELUDE}transp"), input);
+        let out = run_program(program, &format!("{MODULE}transp"), input);
         assert!(out.success, "{program} on {input}: {}", out.stderr);
         let actual: Value = serde_json::from_str(&out.stdout).unwrap();
         let expected: Value = serde_json::from_str(expected).unwrap();
