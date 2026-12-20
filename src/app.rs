@@ -636,10 +636,27 @@ impl Tjex {
         }
     }
 
+    /// Whether `key` is bound to a recenter action in the active panel. Any
+    /// other key starts the recenter cycles over.
+    fn is_recenter_key(&self, key: &str) -> bool {
+        match self.active {
+            Active::Table => matches!(
+                self.table_bindings.get(key),
+                Some(TableAction::Recenter | TableAction::RecenterHorizontal)
+            ),
+            Active::RawView => self.raw_view_bindings.get(key) == Some(RawViewAction::Recenter),
+            Active::Prompt => false,
+        }
+    }
+
     /// Handle a key press. Returns true if tjex should quit.
     fn handle_key(&mut self, key: String) -> Result<bool> {
         if self.help.is_some() {
             return Ok(self.help_handle_key(&key));
+        }
+        if !self.is_recenter_key(&key) {
+            self.table.reset_recenter();
+            self.raw_view.reset_recenter();
         }
         let Some(event) = self.panel_handle_key(key)? else {
             return Ok(false);
