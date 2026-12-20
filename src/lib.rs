@@ -17,3 +17,4 @@ pub mod screen;
 pub mod table_panel;
 pub mod tempfiles;
 pub mod text_panel;
+pub mod xdg;

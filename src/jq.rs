@@ -51,15 +51,7 @@ impl Prelude {
 /// The directory tjex keeps its copy of the module in:
 /// `$XDG_DATA_HOME/tjex`, or `~/.local/share/tjex`.
 pub fn default_module_dir() -> Option<PathBuf> {
-    let non_empty = |v: std::ffi::OsString| (!v.is_empty()).then(|| PathBuf::from(v));
-    std::env::var_os("XDG_DATA_HOME")
-        .and_then(non_empty)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .and_then(non_empty)
-                .map(|h| h.join(".local").join("share"))
-        })
-        .map(|d| d.join("tjex"))
+    crate::xdg::xdg_dir("XDG_DATA_HOME", ".local/share").map(|d| d.join("tjex"))
 }
 
 /// Write [`MODULE`] to `dir`, unless it is already there with the same
