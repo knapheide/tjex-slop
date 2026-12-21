@@ -31,6 +31,8 @@ A sidebar on the right, which folds away with the arrow at its edge and can be r
 
 Load your own data with **Open files…**, **Paste JSON…**, or by dropping files onto the page.
 Several files are slurped into one array, as in the terminal version; **Slurp** does the same for all values of a single file.
+**Share link** copies a link that opens the page with the current input, filter and **Slurp** setting.
+They travel compressed in the link's `#` fragment, which browsers do not send to the server, so the link itself holds the data: large inputs make long links, which some chat apps and link shorteners cut off.
 
 The keys are the terminal version's, and are handled by the same code: key presses get the names the terminal gives them (`C-k`, `M-f`, `kLFT5`, …) and go through tjex's own key bindings and its prompt editor, with the emacs bindings, kill ring (`C-k`, `M-d`, `C-y`, `M-y`) and undo history (`C-_`, `M-_`, `ESC`).
 As in the terminal, `⏎` in the prompt re-runs the filter, `Tab` swaps the table for the output as pretty-printed JSON (the raw view) and back, and `M-o` switches between the prompt and whichever of the two is shown.
