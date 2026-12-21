@@ -124,6 +124,7 @@ dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(
     <h2>Output</h2>
     <div class="row">
       <button class="btn" id="save" disabled>Save output…</button>
+      <button class="btn" id="share" title="Copy a link that opens this page with the current input and filter">Share link</button>
     </div>
     <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
 
@@ -266,6 +267,7 @@ const S = {
   raw: { filter: null, len: 0, y: 0, x: 0, cursor: 0, lines: new Map(), requested: new Set(), gen: 0 },
   rawActive: false, rawAfterRun: false, lastRunDoc: false,
   rawOffsets: new Map(),       // filter -> {y, x} (like raw_view_history)
+  notice: null,                // shown instead of the next successful filter's message (e.g. a broken shared link)
 };
 const view = () => ({ int_format: S.intFormat, transposed: S.transposed, max_cell_width: S.fullWidth ? null : S.width });
 const toData = (p, t = S.transposed) => (t ? { r: p.c, c: p.r } : { r: p.r, c: p.c });
@@ -339,7 +341,8 @@ async function pump() {
   S.lastRunOk = !!(res.ok && res.ok.table);
   S.lastRunDoc = !!(res.ok && res.ok.doc !== undefined);
   if (res.error) { setStatus(res.error); return; }
-  setStatus(res.ok.message);
+  setStatus(S.notice ?? res.ok.message);
+  S.notice = null;
   newDoc(filter, res.ok.doc);
   if (toRaw) showRaw(false);
   if (!res.ok.table) { if (toTable) toMain(); return; }
@@ -932,6 +935,77 @@ async function openFiles(list) {
   setInput(files, files.length === 1 ? files[0].name : `${files.length} files`);
 }
 
+// ---------------------------------------------------------------- share links
+// The input and filter travel in the link's #fragment, which browsers never
+// send to a server: {v, name, filter, slurp, files: [{name, text}]} as JSON,
+// deflate-compressed and base64url-encoded.
+
+const SHARE_KEY = "s=";
+const SHARE_LONG = 8000; // links longer than this get cut off by some chat apps and shorteners
+
+async function pipeBytes(bytes, transform) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer());
+}
+function toBase64url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromBase64url(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function encodeShare(state) {
+  const json = new TextEncoder().encode(JSON.stringify({ v: 1, ...state }));
+  return SHARE_KEY + toBase64url(await pipeBytes(json, new CompressionStream("deflate-raw")));
+}
+/** The shared state in a fragment (without "#"), or null if it holds none; throws if it is damaged. */
+async function decodeShare(fragment) {
+  if (!fragment.startsWith(SHARE_KEY)) return null;
+  const bytes = await pipeBytes(fromBase64url(fragment.slice(SHARE_KEY.length)), new DecompressionStream("deflate-raw"));
+  const st = JSON.parse(new TextDecoder().decode(bytes));
+  if (st.v !== 1 || !Array.isArray(st.files) || !st.files.length || st.files.some((f) => typeof f.text !== "string"))
+    throw new Error("unsupported link");
+  return st;
+}
+
+async function shareLink() {
+  if (!S.files || !S.prompt) return;
+  const files = S.files.map(({ name, text }) => ({ name, text }));
+  const fragment = await encodeShare({ name: $("inputname").textContent, filter: S.prompt.text, slurp: $("slurp").checked, files });
+  const url = location.href.replace(/#.*$/, "") + "#" + fragment;
+  const size = fmtSize(url.length);
+  const long = url.length > SHARE_LONG ? " Long links may be cut off by chat apps and link shorteners." : "";
+  try {
+    await navigator.clipboard.writeText(url);
+    setStatus(`Link copied (${size}).${long}`);
+  } catch {
+    // Put it in the address bar instead, to copy from there.
+    history.replaceState(history.state, "", url);
+    setStatus(`The browser refused access to the clipboard: the link (${size}) is in the address bar.${long}`);
+  }
+}
+
+/** Load the input and filter of a shared link; whether the fragment held one. */
+async function openShared() {
+  const fragment = location.hash.slice(1);
+  let st;
+  try { st = await decodeShare(fragment); }
+  catch { S.notice = "Could not read the shared link; it may have been cut off."; setStatus(S.notice); return false; }
+  finally {
+    // A reload after loading other data should not bring the shared state back.
+    if (fragment.startsWith(SHARE_KEY)) history.replaceState(history.state, "", location.href.replace(/#.*$/, ""));
+  }
+  if (!st) return false;
+  S.files = st.files.map((f, i) => ({ name: typeof f.name === "string" ? f.name : `file ${i + 1}`, text: f.text }));
+  $("slurp").checked = !!st.slurp;
+  const name = typeof st.name === "string" && st.name ? st.name : S.files.length === 1 ? S.files[0].name : `${S.files.length} files`;
+  await setInput(S.files, name);
+  if (typeof st.filter === "string" && S.prompt && st.filter !== S.prompt.text) setPrompt(st.filter);
+  return true;
+}
+
 const KEY_SYMBOLS = {
   KEY_UP: "↑", KEY_DOWN: "↓", KEY_LEFT: "←", KEY_RIGHT: "→", KEY_NPAGE: "PgDn", KEY_PPAGE: "PgUp",
   KEY_HOME: "Home", KEY_END: "End", KEY_DC: "Del", KEY_BACKSPACE: "⌫", "\n": "⏎", "\t": "Tab", ESC: "Esc",
@@ -1169,6 +1243,9 @@ function wire() {
   $("open").onclick = () => $("file").click();
   $("save").onclick = saveOutput;
   $("save").onmousedown = (e) => e.preventDefault(); // keep the focus in the prompt or table
+  $("share").onclick = shareLink;
+  $("share").onmousedown = (e) => e.preventDefault();
+  window.addEventListener("hashchange", () => { if (S.editor) openShared(); });
   $("file").onchange = (e) => { openFiles(e.target.files); e.target.value = ""; };
   $("slurp").onchange = () => { if (S.files) setInput(S.files, $("inputname").textContent); };
   $("paste").onclick = () => { $("pastetext").value = ""; $("pastedlg").showModal(); };
@@ -1202,6 +1279,7 @@ function wire() {
     return;
   }
   renderHotkeys();
+  if (await openShared()) return;
   // Builds with --release have no sample: start with a null input, like tjex -n.
   const sample = $("sample").textContent.trim();
   S.files = [sample ? { name: "sample.json", text: sample } : { name: "null", text: "null" }];
