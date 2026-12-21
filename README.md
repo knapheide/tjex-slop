@@ -2,6 +2,10 @@
 
 Navigate through complex json files by interactively building up a [jq](https://jqlang.org) filter.
 
+**[▶ Try it in your browser with example data][try]**: nothing to install, and the data stays in the page (see [web/](web/README.md)).
+
+[try]: https://knapheide.github.io/tjex-slop/#s=fZTdbqMwEIVfBc01IEOBJL5rVamVNv2R2lWlraOVC9OUjWOztunPRjxHH2hfbGWn3RCa5C5imDnfnDNkBc9AkxAkXyJQMHzZCIx_GSUhhMdaWNRAIYYQjGh1A_SRC4O-hAbo_Wp3p8VXCxRWDJSuUBsG9J7JYMWgrhjQhJAkZFC2xqolagaUwXHFGYQMGsFLrPyjlKRFlCQRSdcV7putbjFkYJXlggGdFHEaMqgtLj9lAidkFq0fcn55Fp18jnCw_umJ5sYET7Wcoy_8tm-Oy01qZW1_Nrou3ZtZnDstPl_PhgfX5zsqpTSDmftVe-UVA4GSAS1IyODFNZOuC4c815fT6Or4W5SRgmwzXfFF0HCJIsjI3_eP6gfYkCsdbWEpvtjHsoHZRXM2_R7dRWk-QLlTqgrmosVDDON40jenJy9bIbqZV-tFng4jP9O8xL2h5_3Q12e3ST1L4yI_FPvJ9Da6GEfZYLFzfA0elLDBxbi3Wupd2lqOxP4YNhYv0eq69E1_alnutjtzcxzveIfXN9fRdZIOgG64rBreoA7-1z6Y8q9I4y0i7o6xfsYtlN3WHw2tn9ayNXutnxz43ookLrycKVUrLQMakTg5FMXN9DTKhhd2qvkL6sCIusIwMOrRRqVQpn9w2dCAJI-zLQcqP2RPFDnpvhqRDY244HrONdp9XiRb_z3O3Z4XpL-2g5DKrtcruSxRCKyCh7dgI9gxOQuZ9NfE17T42ihtB6pH5JZMKCGUkB9e_xm1qZXby0f5hOXCtEu30zjLilGWkdHRiEzyPCmSvOugm3X_AA
+
 ![demo gif](demo/demo.gif)
 
 ## Usage
