@@ -234,6 +234,46 @@ test("copying a cell gives the same text as the terminal", async () => {
   await page.close();
 });
 
+test("copying a missing cell gives null, or an error if there is nothing to index", async () => {
+  const { page, errors } = await open();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = async (text) => { window.copied = text; };
+    setPrompt('[{a: 1, b: 2}, {a: 3}, 5]');
+  });
+  await settle(page);
+  /** Copy the cell in column `b` of a row: what was copied and the status line. */
+  const copyB = async (r) => {
+    await page.evaluate(() => { window.copied = undefined; setStatus(""); });
+    const c = await page.evaluate(() => S.table.col_headers.findIndex((h) => h.map(([t]) => t).join("") === "b"));
+    await select(page, r, c);
+    await page.evaluate(() => toMain());
+    await page.keyboard.press("w");
+    await page.waitForFunction(() => document.getElementById("status").textContent !== "", null, { timeout: 5000 });
+    return page.evaluate(() => [window.copied, document.getElementById("status").textContent]);
+  };
+  assert.deepEqual(await copyB(0), ["2", "Copied."]);
+  assert.deepEqual(await copyB(1), ["null", "Copied."]);
+  assert.deepEqual(await copyB(2), [undefined, 'Cannot index number with string "b"']);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("+ and - keep showing cells in full width", async () => {
+  const { page, errors } = await open();
+  const width = () => page.evaluate(() => view().max_cell_width);
+  const initial = await width();
+  await press(page, "l");
+  assert.equal(await width(), null);
+  for (const key of ["+", "+", "-"]) {
+    await press(page, key);
+    assert.equal(await width(), null, `after ${key}`);
+  }
+  await press(page, "l");
+  assert.equal(await width(), initial + 1);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test("each filter keeps its scroll position", async () => {
   const { page, errors } = await openWide(300, 60);
   const run = async (f) => { await page.evaluate((f) => setPrompt(f), f); await settle(page); };
