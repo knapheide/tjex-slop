@@ -25,18 +25,20 @@ This has three consequences that shape the whole design:
 | File | Responsibility |
 | --- | --- |
 | `main.rs` | CLI parsing, input preparation, config loading, the crossterm `TerminalUi`. |
-| `app.rs` | `Tjex`: the main loop, panel layout, key dispatch, and every action that rewrites the prompt. Defines the `Ui` trait. |
+| `app.rs` | `Tjex`: the terminal frontend of a `Session`: the main loop, panel layout, and carrying out the session's effects. Defines the `Ui` trait. |
+| `session.rs` | `Session`: what both frontends share (§4): key dispatch, which panel is active, which filter to run, and what is remembered per filter. |
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
-| `table_actions.rs` | `rewrite_prompt`: turning a table action at a cell into a new prompt (shared with the web frontend). |
-| `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
-| `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
-| `search.rs` | Emacs-style incremental search (`ISearch`, `Matcher`) over any panel that implements `Searchable` (table and raw view), and the search key bindings. |
+| `table_actions.rs` | `rewrite_prompt`: turning a table action at a cell into a new prompt. |
+| `table_nav.rs` | `TableNav`: cursor, scrolling and view settings (column widths, integer display format, transposing) of a table, given only its number of rows and column widths. |
+| `table_panel.rs` | `TablePanel`: a `Table` on screen, navigated by a `TableNav`; table actions and key bindings. |
+| `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand), `RawViewNav` (scrolling and the line cursor, given only the number of lines) and the `RawViewPanel` that draws it. |
 | `help.rs` | The help overlay: which hotkeys are available in the active panel (global keys minus those shadowed by the panel or by text input in the prompt), laid out in a scrollable box, and its own key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
+| `search.rs` | Emacs-style incremental search (§8a): `ISearch`, the steps of one search, which asks the frontend to `Find` each match; `Matcher` (smart case); the search key bindings. |
 | `screen.rs` | A curses-like in-memory character buffer and clipped, scrollable `Region`s. |
 | `keys.rs` | Translating crossterm key events into curses-style key names, plus aliases like `C-g`. |
 | `bindings.rs` | Generic `KeyBindings<A>`: key name → named function → action enum. |
@@ -65,7 +67,15 @@ The terminal application (`main.rs`, `keys::key_name`, `tempfiles.rs`, and the `
    A panic hook restores the terminal so a crash doesn't leave the shell unusable.
 6. `Tjex::run` until quit, then restore the terminal and exit.
 
-## 4. The main loop (`Tjex::run`)
+## 4. The session and the main loop (`session.rs`, `Tjex::run`)
+
+A `Session` decides what a key press or a finished filter means, but it does not run filters and does not have their output.
+Its methods change its own state (prompt, active panel, cursors, memory per filter) and return a list of `Effect`s for the frontend to carry out: run this filter, apply this table action to the prompt, copy this cell, quit, ….
+The frontend reports back with `Session::finished`, `rewritten`, `table_shape` or `set_prompt`.
+`Tjex` has the data at hand and does all of this at once, except for running jq.
+The browser version (§15) has the data in a Web Worker, so there the answers arrive later; this is why `TableNav` and `RawViewNav` navigate by sizes alone, and why `TableNav` keeps working while the column widths for a new view are still missing (`awaits_shape`).
+
+The main loop is `Tjex::run`.
 
 The loop is single-threaded and non-blocking:
 
@@ -186,8 +196,8 @@ Type placeholders and `true`/`false`/`null` are fixed-width and never truncated.
 
 ### Hexadecimal integers
 
-`x` and `X` toggle the table-wide `IntFormat` held by `TablePanel` (pressing the active key again returns to `Decimal`).
-`Table::set_int_format` rebuilds the column formatters with `JsonCellFormatter::with_int_format`; `TablePanel::update` applies the current format to every new table, so it survives navigation and filter changes.
+`x` and `X` toggle the table-wide `IntFormat` held by `TableNav` (pressing the active key again returns to `Decimal`).
+`Table::set_int_format` rebuilds the column formatters with `JsonCellFormatter::with_int_format`; `Table::set_view` applies the current format to every new table, so it survives navigation and filter changes.
 
 * `HexSigned` (`x`): sign + `0x` + absolute value, e.g. `-0x1f`.
 * `HexTwosComplement` (`X`): `0x` + two's complement, sign-extended to the fewest hex digits that hold every integer of the column as a signed value (a sign bit is always reserved, so `255` needs `0x0ff`).
@@ -205,14 +215,14 @@ If one doesn't fit, it is truncated on the left, keeping the sign and the lowest
 It flips `Table::transposed`; transposing twice gives back the original table.
 jq is not re-run and the prompt is not changed.
 
-`TablePanel::cursor` is in screen coordinates, but `row_key`, `col_key` and `TableState::cursor` are in data coordinates.
-Every action in `Tjex::do_table` therefore keeps acting on the rows and columns of the JSON value: `k` on a transposed table still deletes a data column, which is shown as a row.
+`TableNav::cursor` is in screen coordinates, but `row_key`, `col_key` and `TableState::cursor` are in data coordinates.
+Every action that rewrites the prompt therefore keeps acting on the rows and columns of the JSON value: `k` on a transposed table still deletes a data column, which is shown as a row.
 
 The top-left corner cell of the table is filled with an arrow pointing to the outer keys: `VVV` (row headers) or `>>>` (column headers, i.e. transposed).
 
 ### Highlighting the row and column
 
-`h` toggles `TablePanel::highlight_cross`, a per-session setting (not remembered per filter).
+`h` toggles `TableNav::highlight_cross`, a per-session setting (not remembered per filter).
 While it is on and the table is active, `TablePanel::draw` gives the cursor's row and column on screen (so in a transposed table, a data column and a data row) the background color `highlight_background` from the config, after the cells are drawn and before the cursor.
 The row band also covers the row header, empty cells and the gaps between columns; the column band covers the column header.
 `Region::set_background` only replaces the background (`Attr::bg`) of each cell, so text colors and bold stay.
@@ -222,10 +232,10 @@ The cursor is drawn last with `A_REVERSE`, replacing the whole style, so it look
 Styles are combined with `|`: flags are merged, and a color on the right replaces one on the left.
 `TerminalUi::write_attr` in `main.rs` emits the background with crossterm's `SetBackgroundColor`.
 
-## 7. Turning table actions into jq (`table_actions.rs`, `app.rs`, `jq.rs`)
+## 7. Turning table actions into jq (`table_actions.rs`, `session.rs`, `jq.rs`)
 
-Table actions that don't change data (cursor movement, width changes, integer display format, transposing, highlighting) are handled locally by `TablePanel::do_action`.
-All others are handled in `Tjex::do_table` by rewriting the prompt, using `table_actions::rewrite_prompt` (which the web frontend uses too):
+Table actions that don't change data (cursor movement, width changes, integer display format, transposing, highlighting) are handled locally by `TableNav::do_action`.
+All others, except for copying, become an `Effect::Rewrite`, for which the frontend calls `table_actions::rewrite` on its table:
 
 | Action | Prompt change |
 | --- | --- |
@@ -252,7 +262,7 @@ Selector construction:
 
 ### Cursor memory
 
-`table_cursor_history` maps a prompt string to the `TableState` (cursor in data coordinates, scroll offset, and whether the table is transposed) last seen for it.
+`Session::table_history` maps a prompt string to the `TableState` (cursor in data coordinates, scroll offset, and whether the table is transposed) last seen for it.
 Transposing therefore sticks to a filter: a new filter starts untransposed, and returning to a filter (e.g. with `ESC`) restores its orientation.
 Actions that pre-seed the state also carry the orientation over to the filter they create.
 When a new table arrives, the outgoing state is stored under the old command, and the incoming command's saved state, if any, is restored.
@@ -263,7 +273,7 @@ The effect: entering a cell and pressing `ESC` returns the cursor to exactly whe
 
 `Tab` (global `toggle_raw_view`) replaces the table with the output of the current filter as indented, jq-style highlighted JSON; `Tab` again brings the table back.
 If the output is a single string, it is shown as plain text instead: unquoted and unescaped, one line per `\n`.
-`Tab` only swaps what the main area shows (`prompt_other`): from the table the focus moves to the raw view and back, while the prompt keeps the focus.
+`Tab` only swaps what the main area shows (`Session::main`): from the table the focus moves to the raw view and back, while the prompt keeps the focus.
 `toggle_active` switches between the prompt and whichever of the two is shown.
 Opening the raw view from the prompt waits for the run like `toggle_active` and is refused if the latest run has no output.
 
@@ -282,36 +292,35 @@ A redraw therefore costs at most a scan over the siblings on the path to the fir
 **Safety.** Text in the raw view comes straight from the data, so control characters are drawn visibly (`^[`, `^?`, `<U+009B>`) and tabs are expanded; nothing from the data reaches the terminal as an escape sequence.
 `copy_content` (`M-w`) copies the unsanitized text.
 
-**Scroll memory.** Like the table's cursor (§7), the scroll offset and cursor (`RawViewState`) are remembered per filter in `raw_view_history`, independently of whether the raw view is open.
+**Scroll memory.** Like the table's cursor (§7), the scroll offset and cursor (`RawViewState`) are remembered per filter in `Session::raw_view_history`, independently of whether the raw view is open.
 Changing the filter while it is open (e.g. `ESC`) shows the new output at that filter's remembered position and cursor.
 Scrolling right stops once the widest visible line fits; the horizontal offset is otherwise left alone so that scrolling past short lines doesn't reset it.
 
-## 8a. Search (`search.rs`)
+## 8a. Search (`search.rs`, `session.rs`)
 
-`C-s` / `/` and `C-r` start an incremental search in the table or the raw view, like Emacs' isearch.
-(`?` is left to the help overlay.) The help overlay of the table and the raw view also lists the keys that work while searching.
-`Tjex::search` holds the running search and where the cursor was (`SearchOrigin`), so that cancelling can go back there.
+`C-s` / `/` and `C-r` start an incremental search in the table or the raw view, like Emacs' isearch (`?` is left to the help overlay).
+The search runs in the `Session`, so both frontends have it, but the session has no data: each step is an `Effect::Search` with a `Find` (search string, start, direction), which the frontend carries out with `Table::search` (on the table as shown) or `RawDoc::search` and answers with `Session::search_found`.
+The terminal answers at once; the page answers from its worker, later.
+Keys pressed while a step is pending wait in `Session::search_queue` and are handled, in order, once the answer is there.
+Each step has an id, so an answer for a search that has ended since (new output ends it, as does a click on the page) is ignored, and the keys typed for it are dropped rather than handled as table keys.
 
-**Panels.** A `Searchable` panel finds the first match from a position, without wrapping, and shows a match (moves its cursor there and highlights it with `search_background`).
-Positions are `Point`s numbered row by row, so that `x` out of range of row `y` continues in the next or previous row and `p ± (0, 1)` is the next or previous position:
-in the table, cells on screen with `-1` for the headers (the column headers are row `-1`, the row headers column `-1`), so a transposed table is searched as it is shown;
-in the raw view, (line, character) of the sanitized text, generated in chunks of `SEARCH_CHUNK` lines so that a search doesn't format the whole document at once.
-A match on a row or line that is off screen is centered vertically, without scrolling past the end of the table or document; a column header match doesn't scroll vertically.
-Horizontally, and for ordinary cursor movement, the view scrolls only as far as necessary.
-A table cell matches by its full, untruncated text (`JsonCellFormatter::search_text`): integers as shown (decimal or hex), other numbers as in json.
+**Positions** are `Point`s numbered row by row, so that `x` out of range of row `y` continues in the next or previous row, `p ± (0, 1)` is the next or previous position, and `FIRST` / `LAST` come before and after all of them:
+in the table, cells as shown with `-1` for the headers (the column headers are row `-1`, the row headers column `-1`), so a transposed table is searched as it is shown;
+in the raw view, (line, character) of the sanitized text, generated in chunks of lines so that a search doesn't format the whole document at once.
+A table cell matches by its full, untruncated text (`JsonCellFormatter::search_text`): integers as shown (decimal or hex), other numbers as in JSON.
 
 **Steps.** `ISearch` keeps a stack of steps (search string, direction, match, failing, wrapped).
-Typing a character searches from the current match (so it stays if it still matches), `C-s` / `C-r` from the position after / before it, or, after a failing search in the same direction, from the start / end (wrapped).
-Backspace pops one step, which undoes a character or a jump; `C-g` first pops the failing steps and only then cancels.
+Typing a character searches from the current match (so it stays if it still matches), `C-s` / `C-r` from the position after / before it, or, after a failing search in the same direction, from `FIRST` / `LAST` (wrapped).
+Backspace pops one step, which undoes a character or a jump; `C-g` first pops the failing steps and only then cancels, going back to where the search started.
 `C-s` with an empty search string searches for `last_search` again.
 Matching ignores case unless the search string has an uppercase letter.
 
-**Keys.** While a search runs, `search_handle_key` sees every key before the panels: search bindings first, then printable characters, which extend the search string.
+**Keys.** While a search runs, `Session::key` gives every key to it first: search bindings (`[bindings.search]`), then printable characters, which extend the search string.
 Any other key ends the search and is handled as usual, so e.g. `KEY_DOWN` moves on from the match right away.
-New jq output ends the search too, since the panels' content (and so the match) changes.
-The search prompt is drawn over the status line; the raw view's position indicator is left out while it would cover it.
 Keys during a search also start the recenter cycles (`C-l`) over, since a search jump moves the cursor.
-The web frontend doesn't have search yet: its hotkey list leaves `search_forward` and `search_backward` out (`TERMINAL_ONLY`).
+
+**Showing a match.** `TableNav::show_search_match` and `RawViewNav::show_search_match` move the cursor to the match (a header match only along its header) and center a row or line that is off screen, without scrolling past the end; horizontally they scroll only as far as necessary.
+The panels (and the page) draw the match with `search_background` and the search prompt over the status line; the terminal's raw view position indicator is left out while it would cover it.
 
 ## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
 
@@ -347,12 +356,12 @@ Control characters are replaced by spaces before output.
 This keeps config files from the Python version valid.
 `KEY_ALIASES` gives readable names (`C-g`, `C-<right>`) that are resolved when bindings are added and reversed when documentation is generated.
 
-**Dispatch** (`Tjex::handle_key`) is two-level:
+**Dispatch** (`Session::key`) is two-level:
 
 0. While a search is running, its bindings and typed characters come first (§8a).
 1. The active panel's bindings are consulted (prompt, table or raw view).
    In the prompt, an unbound printable character is inserted.
-2. Anything unhandled becomes `Event::Key` and is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view, help).
+2. Anything unhandled is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view, help).
 
 This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
 
@@ -360,7 +369,7 @@ While the help overlay is open, it takes every key first: its own `[bindings.hel
 The overlay lists what this dispatch would do right now: the active panel's functions, then the global ones with the keys removed that step 1 already consumes (a panel binding of the same key, or text input in the prompt).
 It is built from the effective bindings, so config rebinds show up.
 
-Actions return `Result<Option<Event>>`; errors (`TjexError`) and `Event::Status` messages are shown in the status line rather than aborting.
+Errors while carrying out an effect (`TjexError`) and `Effect::Status` messages are shown in the status line rather than aborting.
 
 **Bindings as data.** `KeyBindings<A>` stores named functions (name, description, action enum value) and a key → function map.
 The same data drives: runtime dispatch, rebinding from `[bindings.<panel>]` in the config (by function name), the generated example config, and the README hotkey tables (`hotkey_table`).
@@ -398,9 +407,11 @@ CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and `ca
 
 ## 15. The web frontend (`web/`)
 
-`web/` builds one self-contained HTML file in which the tjex core and jaq run as WebAssembly in a Web Worker.
-Instead of a `Ui`, it uses the library pieces below the application: jaq replaces the jq process (with the builtins module prepended, as `Prelude::Inline` does), `json_to_table` builds the table, `JsonCellFormatter::draw` renders each cell into a one-line `Screen` that is sent to the page as styled text, `RawDoc` gives the raw view's lines on demand, and `rewrite_prompt` turns table actions into filters.
-Key presses are named as `keys::key_name` would name them and dispatched through the default `KeyBindings` to a `TextEditPanel`, so the prompt edits and undoes exactly as in the terminal.
-The rest of the page (cursor and scroll memory per filter, the virtualized grid and raw view) is JavaScript.
+`web/` builds one self-contained HTML file in which tjex and jaq run as WebAssembly.
+Like `Tjex`, the page is a frontend of a `Session` (§4), so keys, the prompt, the cursors, the memory per filter and waiting for filters work as in the terminal.
+The session runs on the page itself and answers every key press at once; the data is in a Web Worker, which carries out the effects that need it.
+There, jaq replaces the jq process (with the builtins module prepended, as `Prelude::Inline` does), `json_to_table` builds the table, `JsonCellFormatter::draw` renders each cell into a one-line `Screen` that is sent to the page as styled text, `RawDoc` gives the raw view's lines on demand, and `table_actions::rewrite` turns table actions into filters.
+The JavaScript names key presses as `keys::key_name` would, draws the table and the raw view (only what is on screen), and handles what only a page has: the mouse, files, links and the sidebar.
+Its table scrolls by pixels, so its `TableNav` counts in thousandths of a cell (`TableNav::cell`), and the cursor may be scrolled off the screen (`free_scroll`).
 Cancellation works by terminating and restarting the worker.
 See [web/README.md](../web/README.md).

@@ -4,6 +4,7 @@ use crate::bindings::{FunctionInfo, KeyBindings};
 use crate::keys::reverse_alias;
 use crate::point::Point;
 use crate::screen::{A_BOLD, A_DIM, A_NORMAL, A_UNDERLINE, Attr, Region, Screen};
+use crate::text_panel::inserted_char;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HelpAction {
@@ -44,13 +45,6 @@ pub fn help_bindings() -> KeyBindings<HelpAction> {
     b
 }
 
-/// Whether the prompt inserts `key` as text instead of passing it on to the
-/// global bindings (see `Tjex::panel_handle_key`).
-pub fn prompt_inserts(key: &str) -> bool {
-    let mut chars = key.chars();
-    matches!((chars.next(), chars.next()), (Some(c), None) if c != '\n' && !c.is_control())
-}
-
 /// The functions of the active panel and the global functions, each with only
 /// the keys that actually trigger it while that panel is active: a global key
 /// is shadowed by a panel binding of the same key and, in the prompt, by text
@@ -61,7 +55,8 @@ pub fn available_bindings(
     in_prompt: bool,
 ) -> (Vec<FunctionInfo>, Vec<FunctionInfo>) {
     let shadowed = |key: &str| {
-        (in_prompt && prompt_inserts(key)) || panel.iter().any(|f| f.keys.iter().any(|k| k == key))
+        (in_prompt && inserted_char(key).is_some())
+            || panel.iter().any(|f| f.keys.iter().any(|k| k == key))
     };
     let global = global
         .into_iter()

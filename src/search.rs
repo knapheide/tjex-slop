@@ -1,9 +1,12 @@
 //! Incremental plain-text search, in the style of Emacs' isearch.
 //!
-//! The panels that can be searched implement [`Searchable`]: they find the
-//! next match from a position and show a match. [`ISearch`] keeps the steps
-//! of one search (typed characters, repeated searches), so that deleting a
-//! character goes back to where the search was before it.
+//! [`ISearch`] keeps the steps of one search (typed characters, repeated
+//! searches), so that deleting a character goes back to where the search was
+//! before it. It doesn't have the data: each step asks the frontend to
+//! [`Find`] the next match, which it does with
+//! [`crate::json_table::Table::search`] or [`crate::raw_view::RawDoc::search`].
+
+use serde::Serialize;
 
 use crate::bindings::KeyBindings;
 use crate::point::Point;
@@ -132,22 +135,28 @@ impl Matcher {
     }
 }
 
-/// A panel that can be searched. Positions are points in a panel-specific
-/// order, row by row: a position `x` that is out of range of its row
-/// `y` stands for the start of a following row or the end of a preceding one.
-pub trait Searchable {
-    /// The first match at `from` or after it (or at `from` or before it, if
-    /// not `forward`), without wrapping around.
-    fn search(&self, matcher: &Matcher, from: Point, forward: bool) -> Option<Point>;
-    /// Where a search starts: at the cursor.
-    fn search_origin(&self, forward: bool) -> Point;
-    /// Where a search starts over after wrapping around: the first position
-    /// (or the last, if not `forward`).
-    fn search_bound(&self, forward: bool) -> Point;
-    /// Move the cursor to a match of the given length and highlight it, or
-    /// remove the highlight.
-    fn show_match(&mut self, m: Option<(Point, usize)>);
+/// A search for the frontend to carry out on the data (see
+/// [`crate::json_table::Table::search`] and [`crate::raw_view::RawDoc::search`]):
+/// the first match of `query` at `from` or after it (at `from` or before it,
+/// if not `forward`), without wrapping around.
+///
+/// Positions are points in an order of the data, row by row: a position `x`
+/// that is out of range of its row `y` stands for the start of a following
+/// row or the end of a preceding one, so `p ± (0, 1)` is the next or
+/// previous position. [`FIRST`] comes before and [`LAST`] after all of them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Find {
+    pub query: String,
+    pub from: Point,
+    pub forward: bool,
+    #[serde(skip)]
+    wrapped: bool,
 }
+
+/// Before every position: where a forward search starts over.
+pub const FIRST: Point = Point::new(-1, -1);
+/// After every position: where a backward search starts over.
+pub const LAST: Point = Point::new(i32::MAX, i32::MAX);
 
 #[derive(Clone, Debug)]
 struct Step {
@@ -159,15 +168,18 @@ struct Step {
     wrapped: bool,
 }
 
-/// The state of one incremental search.
+/// The state of one incremental search. The frontend carries out each
+/// [`Find`] it asks for and reports back with [`ISearch::found`], possibly
+/// later (the browser version searches in a Web Worker).
 #[derive(Clone, Debug)]
 pub struct ISearch {
     steps: Vec<Step>,
+    /// Where the search started: the cursor.
     origin: Point,
 }
 
 impl ISearch {
-    pub fn new(panel: &dyn Searchable, forward: bool) -> ISearch {
+    pub fn new(origin: Point, forward: bool) -> ISearch {
         ISearch {
             steps: vec![Step {
                 query: String::new(),
@@ -176,7 +188,7 @@ impl ISearch {
                 failing: false,
                 wrapped: false,
             }],
-            origin: panel.search_origin(forward),
+            origin,
         }
     }
 
@@ -190,6 +202,12 @@ impl ISearch {
 
     pub fn failing(&self) -> bool {
         self.top().failing
+    }
+
+    /// The match to show (the last successful one if the search is failing)
+    /// and its length in characters.
+    pub fn current(&self) -> Option<(Point, usize)> {
+        self.top().found
     }
 
     /// The text for the status line, e.g. `Failing wrapped I-search backward: foo`.
@@ -213,90 +231,80 @@ impl ISearch {
         first.chain(chars).collect()
     }
 
-    fn push(
-        &mut self,
-        panel: &mut dyn Searchable,
-        query: String,
-        forward: bool,
-        from: Point,
-        wrapped: bool,
-    ) {
-        let matcher = Matcher::new(&query);
+    /// Take over the outcome of `find`: the match at `at`, if any.
+    pub fn found(&mut self, find: Find, at: Option<Point>) {
+        let len = Matcher::new(&find.query).len();
         let previous = self.top().found;
-        let step = match panel.search(&matcher, from, forward) {
-            Some(p) => Step {
-                query,
-                forward,
-                found: Some((p, matcher.len())),
-                failing: false,
-                wrapped,
-            },
-            None => Step {
-                query,
-                forward,
-                found: previous,
-                failing: true,
-                wrapped,
-            },
-        };
-        self.steps.push(step);
-        self.show(panel);
-    }
-
-    fn show(&self, panel: &mut dyn Searchable) {
-        panel.show_match(self.top().found);
+        self.steps.push(Step {
+            failing: at.is_none(),
+            found: at.map(|p| (p, len)).or(previous),
+            query: find.query,
+            forward: find.forward,
+            wrapped: find.wrapped,
+        });
     }
 
     /// Add a character to the search string. The match stays where it is
     /// if it still matches.
-    pub fn type_char(&mut self, panel: &mut dyn Searchable, c: char) {
+    pub fn type_char(&self, c: char) -> Find {
         let top = self.top();
-        let query = format!("{}{c}", top.query);
-        let from = top.found.map_or(self.origin, |(p, _)| p);
-        let (forward, wrapped) = (top.forward, top.wrapped);
-        self.push(panel, query, forward, from, wrapped);
+        Find {
+            query: format!("{}{c}", top.query),
+            from: top.found.map_or(self.origin, |(p, _)| p),
+            forward: top.forward,
+            wrapped: top.wrapped,
+        }
     }
 
     /// Search again (`C-s` / `C-r`). With an empty search string, search for
-    /// `last_query`; after a failed search, wrap around.
-    pub fn repeat(&mut self, panel: &mut dyn Searchable, forward: bool, last_query: &str) {
+    /// `last_query`; after a failed search, wrap around. Returns `None` if
+    /// there is nothing to search for: then only the direction changes.
+    pub fn repeat(&mut self, forward: bool, last_query: &str) -> Option<Find> {
         let top = self.top().clone();
         if top.query.is_empty() {
             if last_query.is_empty() {
-                // Just change the direction.
                 self.steps.push(Step { forward, ..top });
-                return;
+                return None;
             }
-            self.push(panel, last_query.to_string(), forward, self.origin, false);
-            return;
+            return Some(Find {
+                query: last_query.to_string(),
+                from: self.origin,
+                forward,
+                wrapped: false,
+            });
         }
         let (from, wrapped) = match top.found {
-            _ if top.failing && forward == top.forward => (panel.search_bound(forward), true),
+            _ if top.failing && forward == top.forward => {
+                (if forward { FIRST } else { LAST }, true)
+            }
             Some((p, _)) => (p + Point::new(0, if forward { 1 } else { -1 }), top.wrapped),
             None => (self.origin, top.wrapped),
         };
-        self.push(panel, top.query, forward, from, wrapped);
+        Some(Find {
+            query: top.query,
+            from,
+            forward,
+            wrapped,
+        })
     }
 
     /// Undo the last step. Returns false if there is nothing to undo.
-    pub fn delete_char(&mut self, panel: &mut dyn Searchable) -> bool {
+    pub fn delete_char(&mut self) -> bool {
         if self.steps.len() <= 1 {
             return false;
         }
         self.steps.pop();
-        self.show(panel);
         true
     }
 
     /// Remove the steps that fail. Returns false if the search wasn't failing.
-    pub fn remove_failing(&mut self, panel: &mut dyn Searchable) -> bool {
+    pub fn remove_failing(&mut self) -> bool {
         if !self.failing() {
             return false;
         }
         while self.steps.len() > 1 && self.failing() {
             self.steps.pop();
         }
-        self.show(panel);
         true
     }
 }
@@ -327,69 +335,40 @@ mod tests {
         assert_eq!(m.find("äöab", 0), Some(2));
     }
 
-    /// Lines of text; positions are (line, character).
-    struct Lines {
-        lines: Vec<&'static str>,
-        shown: Option<(Point, usize)>,
-        cursor: i32,
-    }
-
-    impl Searchable for Lines {
-        fn search(&self, m: &Matcher, from: Point, forward: bool) -> Option<Point> {
-            if forward {
-                (from.y.max(0)..self.lines.len() as i32).find_map(|y| {
-                    let start = if y == from.y {
-                        from.x.max(0) as usize
-                    } else {
-                        0
-                    };
-                    m.find(self.lines[y as usize], start)
-                        .map(|x| Point::new(y, x as i32))
-                })
-            } else {
-                (0..=from.y.min(self.lines.len() as i32 - 1))
-                    .rev()
-                    .find_map(|y| {
-                        let to = if y == from.y {
-                            if from.x < 0 {
-                                return None;
-                            }
-                            from.x as usize
-                        } else {
-                            usize::MAX
-                        };
-                        m.rfind(self.lines[y as usize], to)
-                            .map(|x| Point::new(y, x as i32))
-                    })
-            }
-        }
-
-        fn search_origin(&self, forward: bool) -> Point {
-            Point::new(self.cursor, if forward { 0 } else { i32::MAX })
-        }
-
-        fn search_bound(&self, forward: bool) -> Point {
-            if forward {
-                Point::ZERO
-            } else {
-                Point::new(self.lines.len() as i32 - 1, i32::MAX)
-            }
-        }
-
-        fn show_match(&mut self, m: Option<(Point, usize)>) {
-            self.shown = m;
-            if let Some((p, _)) = m {
-                self.cursor = p.y;
-            }
+    /// Carry out `find` on lines of text, with positions (line, character),
+    /// like `RawDoc::search`.
+    fn search(lines: &[&str], find: &Find) -> Option<Point> {
+        let m = Matcher::new(&find.query);
+        let (from, len) = (find.from, lines.len() as i64);
+        let (y, x) = (from.y as i64, from.x as i64);
+        if find.forward {
+            let start = if y < 0 { 0 } else { x.max(0) as usize };
+            (y.max(0)..len).find_map(|line| {
+                let start = if line == y { start } else { 0 };
+                let x = m.find(lines[line as usize], start)?;
+                Some(Point::new(line as i32, x as i32))
+            })
+        } else {
+            let (y, to) = match (y >= len, x < 0) {
+                (true, _) => (len - 1, usize::MAX),
+                (false, true) => (y - 1, usize::MAX),
+                (false, false) => (y, x as usize),
+            };
+            (0..=y).rev().find_map(|line| {
+                let to = if line == y { to } else { usize::MAX };
+                let x = m.rfind(lines[line as usize], to)?;
+                Some(Point::new(line as i32, x as i32))
+            })
         }
     }
 
-    fn lines(lines: &[&'static str], cursor: i32) -> Lines {
-        Lines {
-            lines: lines.to_vec(),
-            shown: None,
-            cursor,
+    /// Carry out what a step asked for, as a frontend does.
+    fn answer(s: &mut ISearch, lines: &[&str], find: Option<Find>) -> Option<(Point, usize)> {
+        if let Some(find) = find {
+            let at = search(lines, &find);
+            s.found(find, at);
         }
+        s.current()
     }
 
     fn at(y: i32, x: i32, len: usize) -> Option<(Point, usize)> {
@@ -398,70 +377,75 @@ mod tests {
 
     #[test]
     fn incremental() {
-        let mut p = lines(&["foo bar", "baz", "bar"], 0);
-        let mut s = ISearch::new(&p, true);
+        let lines = ["foo bar", "baz", "bar"];
+        let mut s = ISearch::new(Point::new(0, 0), true);
         assert_eq!(s.prompt(), "I-search: ");
-        s.type_char(&mut p, 'b');
-        assert_eq!(p.shown, at(0, 4, 1));
-        s.type_char(&mut p, 'a');
-        assert_eq!(p.shown, at(0, 4, 2));
+        let find = s.type_char('b');
+        assert_eq!(answer(&mut s, &lines, Some(find)), at(0, 4, 1));
+        let find = s.type_char('a');
+        assert_eq!(answer(&mut s, &lines, Some(find)), at(0, 4, 2));
         // The match moves on when it no longer matches.
-        s.type_char(&mut p, 'z');
-        assert_eq!(p.shown, at(1, 0, 3));
+        let find = s.type_char('z');
+        assert_eq!(answer(&mut s, &lines, Some(find)), at(1, 0, 3));
         assert_eq!(s.prompt(), "I-search: baz");
         // Deleting goes back to the previous match.
-        assert!(s.delete_char(&mut p));
-        assert_eq!(p.shown, at(0, 4, 2));
-        s.repeat(&mut p, true, "");
-        assert_eq!(p.shown, at(1, 0, 2));
-        s.repeat(&mut p, true, "");
-        assert_eq!(p.shown, at(2, 0, 2));
+        assert!(s.delete_char());
+        assert_eq!(s.current(), at(0, 4, 2));
+        let find = s.repeat(true, "");
+        assert_eq!(answer(&mut s, &lines, find), at(1, 0, 2));
+        let find = s.repeat(true, "");
+        assert_eq!(answer(&mut s, &lines, find), at(2, 0, 2));
         // No more matches: the last match stays.
-        s.repeat(&mut p, true, "");
+        let find = s.repeat(true, "");
+        assert_eq!(answer(&mut s, &lines, find), at(2, 0, 2));
         assert!(s.failing());
-        assert_eq!(p.shown, at(2, 0, 2));
         assert_eq!(s.prompt(), "Failing I-search: ba");
         // Wrap around.
-        s.repeat(&mut p, true, "");
-        assert_eq!(p.shown, at(0, 4, 2));
+        let find = s.repeat(true, "");
+        assert_eq!(find.as_ref().map(|f| f.from), Some(FIRST));
+        assert_eq!(answer(&mut s, &lines, find), at(0, 4, 2));
         assert_eq!(s.prompt(), "Wrapped I-search: ba");
         // Backwards from there.
-        s.repeat(&mut p, false, "");
+        let find = s.repeat(false, "");
+        answer(&mut s, &lines, find);
         assert!(s.failing());
         assert_eq!(s.prompt(), "Failing wrapped I-search backward: ba");
-        s.repeat(&mut p, false, "");
-        assert_eq!(p.shown, at(2, 0, 2));
+        let find = s.repeat(false, "");
+        assert_eq!(find.as_ref().map(|f| f.from), Some(LAST));
+        assert_eq!(answer(&mut s, &lines, find), at(2, 0, 2));
     }
 
     #[test]
     fn failing_and_cancel() {
-        let mut p = lines(&["abc", "abd"], 0);
-        let mut s = ISearch::new(&p, true);
+        let lines = ["abc", "abd"];
+        let mut s = ISearch::new(Point::new(0, 0), true);
         for c in "abx".chars() {
-            s.type_char(&mut p, c);
+            let find = s.type_char(c);
+            answer(&mut s, &lines, Some(find));
         }
         assert!(s.failing());
-        assert_eq!(p.shown, at(0, 0, 2));
-        s.type_char(&mut p, 'y');
-        assert!(s.remove_failing(&mut p));
+        assert_eq!(s.current(), at(0, 0, 2));
+        let find = s.type_char('y');
+        answer(&mut s, &lines, Some(find));
+        assert!(s.remove_failing());
         assert_eq!(s.query(), "ab");
-        assert!(!s.remove_failing(&mut p));
+        assert!(!s.remove_failing());
     }
 
     #[test]
     fn repeats_last_query() {
-        let mut p = lines(&["x", "abc", "abc"], 2);
-        let mut s = ISearch::new(&p, false);
-        s.repeat(&mut p, false, "abc");
+        let lines = ["x", "abc", "abc"];
+        let mut s = ISearch::new(Point::new(2, i32::MAX), false);
+        let find = s.repeat(false, "abc");
+        assert_eq!(answer(&mut s, &lines, find), at(2, 0, 3));
         assert_eq!(s.query(), "abc");
-        assert_eq!(p.shown, at(2, 0, 3));
-        s.repeat(&mut p, false, "");
-        assert_eq!(p.shown, at(1, 0, 3));
+        let find = s.repeat(false, "");
+        assert_eq!(answer(&mut s, &lines, find), at(1, 0, 3));
         // Nothing to repeat: just changes the direction.
-        let mut s = ISearch::new(&p, true);
-        s.repeat(&mut p, false, "");
+        let mut s = ISearch::new(Point::new(2, 0), true);
+        assert_eq!(s.repeat(false, ""), None);
         assert_eq!(s.prompt(), "I-search backward: ");
-        assert!(s.delete_char(&mut p));
+        assert!(s.delete_char());
         assert_eq!(s.prompt(), "I-search: ");
     }
 }

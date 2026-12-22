@@ -44,6 +44,16 @@ impl TextPanel {
     }
 }
 
+/// The character that `key` inserts into the prompt, if it is not bound
+/// there. Other keys are passed on to the global bindings.
+pub fn inserted_char(key: &str) -> Option<char> {
+    let mut chars = key.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c != '\n' && !c.is_control() => Some(c),
+        _ => None,
+    }
+}
+
 /// Content and cursor position of a [`TextEditPanel`].
 /// Two states are considered equal if their content is equal.
 #[derive(Clone, Debug)]

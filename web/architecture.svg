@@ -23,11 +23,11 @@
   </g>
   <g text-anchor="middle" fill="#1f2933">
     <text x="120" y="84" font-weight="600">index.html</text>
-    <text x="120" y="104" font-size="12" fill="#5f6b7a">table, raw view, prompt,</text>
-    <text x="120" y="120" font-size="12" fill="#5f6b7a">sidebar (JavaScript)</text>
+    <text x="120" y="104" font-size="12" fill="#5f6b7a">draws, names keys,</text>
+    <text x="120" y="120" font-size="12" fill="#5f6b7a">mouse, files (JavaScript)</text>
 
-    <text x="220" y="238" font-weight="600">tjex_web.wasm: editor instance</text>
-    <text x="220" y="258" font-size="12" fill="#5f6b7a">key names → KeyBindings, prompt as TextEditPanel</text>
+    <text x="220" y="238" font-weight="600">tjex_web.wasm: page instance</text>
+    <text x="220" y="258" font-size="12" fill="#5f6b7a">tjex Session: prompt, keys, cursors, memory per filter</text>
     <text x="220" y="276" font-size="12" fill="#5f6b7a">answers every key press at once</text>
 
     <text x="700" y="76" font-weight="600">tjex_web.wasm: data instance</text>
@@ -43,7 +43,7 @@
     <text x="805" y="162" font-size="12" fill="#5f6b7a">json_to_table</text>
     <text x="805" y="178" font-size="12" fill="#5f6b7a">JsonCellFormatter</text>
     <text x="805" y="194" font-size="12" fill="#5f6b7a">RawDoc</text>
-    <text x="805" y="210" font-size="12" fill="#5f6b7a">rewrite_prompt</text>
+    <text x="805" y="210" font-size="12" fill="#5f6b7a">rewrite</text>
     <text x="805" y="250" font-size="11" fill="#5f6b7a">default-features = false</text>
   </g>
 
@@ -60,9 +60,9 @@
   <g font-size="12" fill="#1f2933">
     <text x="349" y="68" text-anchor="middle">postMessage: load, run, rows, …</text>
     <text x="349" y="132" text-anchor="middle">JSON responses</text>
-    <text x="94" y="177" text-anchor="end">key, prompt_*</text>
-    <text x="158" y="177">editor state,</text>
-    <text x="158" y="192">actions</text>
+    <text x="94" y="177" text-anchor="end">key, call, …</text>
+    <text x="158" y="177">what to show,</text>
+    <text x="158" y="192">effects</text>
     <text x="699" y="186" text-anchor="middle" font-size="11">values</text>
   </g>
 </svg>
