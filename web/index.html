@@ -909,8 +909,10 @@ async function copy(text) {
   catch { setStatus("The browser refused access to the clipboard."); }
 }
 async function copyCell() {
+  if (!S.table) return;
   const res = await S.engine.post({ op: "cell", prompt: S.current, view: view(), row: S.cursor.r, col: S.cursor.c });
-  if (res.ok && res.ok.text !== null) copy(res.ok.text);
+  if (res.error) { if (!res.cancelled) setStatus(res.error); return; }
+  copy(res.ok.text);
 }
 async function copyOutput() {
   const res = await S.engine.post({ op: "output" });
@@ -926,8 +928,8 @@ const TABLE_ACTIONS = {
   NextPage: () => moveCursor(pageRows()), PrevPage: () => moveCursor(-pageRows()),
   LastCol: () => S.table && moveCursor(0, 0, { c: S.table.cols - 1 }), FirstCol: () => moveCursor(0, 0, { c: 0 }),
   FullWidth: () => { S.fullWidth = !S.fullWidth; relayout(); },
-  IncWidth: () => { S.width++; S.fullWidth = false; relayout(); },
-  DecWidth: () => { S.width = Math.max(1, S.width - 1); S.fullWidth = false; relayout(); },
+  IncWidth: () => { S.width++; relayout(); },
+  DecWidth: () => { S.width = Math.max(1, S.width - 1); relayout(); },
   CopyContent: copyOutput, CopyCellContent: copyCell,
   EnterCell: () => act("enter_cell"), EnterRow: () => act("enter_row"),
   ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),

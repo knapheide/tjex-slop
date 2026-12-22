@@ -281,11 +281,11 @@ impl Session {
             } => {
                 let (row, col) = self.data_keys(view, row, col)?;
                 let value = self.data.as_ref().ok_or("no output")?.value();
-                let cell = index(index(Some(value), &row), &col);
+                let cell = index(index(value, &row)?, &col)?;
                 Ok(json!({
                     "path": append_selector(&prompt, &keys_to_selector(&[&row, &col])),
-                    "text": cell.map(tjex::json::copy_text),
-                    "type": cell.map(type_name),
+                    "text": tjex::json::copy_text(cell),
+                    "type": type_name(cell),
                 }))
             }
             Request::Key { panel, key, text } => Ok(self.editor.key(panel, &key, text.as_deref())),
@@ -450,13 +450,23 @@ impl Session {
     }
 }
 
-fn index<'a>(v: Option<&'a Value>, key: &TableKey) -> Option<&'a Value> {
-    let v = v?;
-    match key {
-        TableKey::Undefined => Some(v),
-        TableKey::Int(i) => v.get(*i),
-        TableKey::Str(s) => v.get(s),
-    }
+/// `v[key]` as in jq: `null` if there is no such key, an error if `v` can't
+/// be indexed with it.
+fn index<'a>(v: &'a Value, key: &TableKey) -> Result<&'a Value, String> {
+    let found = match (v, key) {
+        (_, TableKey::Undefined) => Some(v),
+        (Value::Null, _) => None,
+        (Value::Array(a), TableKey::Int(i)) => a.get(*i),
+        (Value::Object(o), TableKey::Str(s)) => o.get(s),
+        (_, TableKey::Int(_)) => {
+            return Err(format!("Cannot index {} with number", type_name(v)));
+        }
+        (_, TableKey::Str(s)) => {
+            let key = tjex::json::dumps_str(s);
+            return Err(format!("Cannot index {} with string {key}", type_name(v)));
+        }
+    };
+    Ok(found.unwrap_or(&Value::Null))
 }
 
 fn type_name(v: &Value) -> &'static str {
@@ -664,6 +674,19 @@ mod tests {
         // The output keeps big integers exactly.
         let out = ok(json!({"op":"output"}));
         assert_eq!(out["text"], "[123456789012345678901234567890, 255]");
+    }
+
+    #[test]
+    fn missing_cells() {
+        ok(json!({"op":"load","files":[r#"[{"a":1,"b":2},{"a":3},5,null]"#]}));
+        let run = ok(json!({"op":"run","filter":"","view":view()}));
+        let headers = run["table"]["col_headers"].as_array().unwrap();
+        let b = headers.iter().position(|h| text(h) == "b").unwrap();
+        let cell = |row| json!({"op":"cell","prompt":"","view":view(),"row":row,"col":b});
+        assert_eq!(ok(cell(0))["text"], "2");
+        assert_eq!(ok(cell(1))["text"], "null");
+        assert_eq!(err(cell(2)), r#"Cannot index number with string "b""#);
+        assert_eq!(ok(cell(3))["text"], "null");
     }
 
     #[test]
