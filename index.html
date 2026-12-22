@@ -326,6 +326,10 @@ async function pump() {
     S.engine.post({ op: "run", filter: current, view: view() }).then((r) => { if (r.ok && r.ok.doc !== undefined) newDoc(current, r.ok.doc); });
     S.tableEngine = S.engine.generation;
   }
+  // Like tjex, remember the shown table's state before looking one up:
+  // re-running the shown filter (C-g) keeps its orientation and cursor.
+  const remember = () => { if (S.current !== null) S.memory.set(S.current, { ...toData(S.cursor), transposed: S.transposed }); };
+  remember();
   const mem = S.memory.get(filter);
   const v = { ...view(), transposed: mem ? mem.transposed : false };
   S.running = { start: performance.now() };
@@ -347,13 +351,15 @@ async function pump() {
   if (toRaw) showRaw(false);
   if (!res.ok.table) { if (toTable) toMain(); return; }
   // A new table: remember where we were, restore where we were for the new filter.
-  if (S.current !== null) S.memory.set(S.current, { ...toData(S.cursor), transposed: S.transposed });
+  // (Again, in case the cursor moved or the table was transposed meanwhile.)
+  remember();
+  const m = S.memory.get(filter);
   S.current = filter;
   S.tableEngine = S.engine.generation;
-  S.transposed = v.transposed;
-  S.cursor = mem ? (v.transposed ? { r: mem.c, c: mem.r } : { r: mem.r, c: mem.c }) : { r: 0, c: 0 };
-  setTable(res.ok.table);
-  scrollToCursor();
+  S.transposed = m ? m.transposed : false;
+  S.cursor = m ? (S.transposed ? { r: m.c, c: m.r } : { r: m.r, c: m.c }) : { r: 0, c: 0 };
+  if (S.transposed !== v.transposed) await relayout(); // the result was laid out for the old orientation
+  else { setTable(res.ok.table); scrollToCursor(); }
   if (toTable) toMain();
 }
 
