@@ -6,11 +6,13 @@
 //! to find the value that is shown on a given line without formatting
 //! everything before it.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::bindings::KeyBindings;
+use crate::jq::{append_selector, keys_to_selector};
 use crate::json::{dumps, dumps_str};
 use crate::json_table::TableKey;
 use crate::point::Point;
@@ -300,6 +302,17 @@ impl RawDoc {
         }
     }
 
+    /// `prompt` with the selector of the value on `line` appended, or `None`
+    /// for the root and for a plain string.
+    pub fn enter(&self, prompt: &str, line: usize) -> Option<String> {
+        let path = self.path_at(line);
+        if path.is_empty() {
+            return None;
+        }
+        let keys: Vec<&TableKey> = path.iter().collect();
+        Some(append_selector(prompt, &keys_to_selector(&keys)))
+    }
+
     /// The whole document as text, as shown.
     pub fn text(&self) -> String {
         match &self.value {
@@ -494,34 +507,34 @@ pub struct RawViewState {
     pub cursor: i32,
 }
 
-/// Scrollable view of a [`RawDoc`], with a line cursor.
-#[derive(Default)]
-pub struct RawViewPanel {
-    pub doc: Option<Arc<RawDoc>>,
+/// Navigating a [`RawDoc`] without having it: scrolling and the line cursor,
+/// given only the number of lines.
+#[derive(Clone, Debug, Default)]
+pub struct RawViewNav {
+    /// Number of lines.
+    len: i32,
+    /// Size on screen.
+    size: Point,
     /// Scroll offset (lines, characters).
     pub offset: Point,
     /// The selected line.
     pub cursor: i32,
     /// Whether the panel has the focus (and so draws the cursor).
     pub active: bool,
-    region: Region,
     /// Position of the next `recenter` in its center / top / bottom cycle.
     recenter_step: u8,
 }
 
-fn line_width(line: &Line) -> i32 {
-    line.iter().map(|(s, _)| s.chars().count() as i32).sum()
-}
-
-impl RawViewPanel {
-    pub fn resize(&mut self, region: Region) {
-        self.region = region;
+impl RawViewNav {
+    pub fn set_size(&mut self, size: Point) {
+        self.size = size;
         self.clamp();
     }
 
-    /// Show a new document, with the scroll offset and cursor of `state`.
-    pub fn update(&mut self, doc: Arc<RawDoc>, state: RawViewState) {
-        self.doc = Some(doc);
+    /// Show a new document of `len` lines, with the scroll offset and cursor
+    /// of `state`.
+    pub fn begin(&mut self, len: usize, state: RawViewState) {
+        self.len = len as i32;
         self.offset = state.offset;
         self.cursor = state.cursor;
         self.clamp();
@@ -534,15 +547,146 @@ impl RawViewPanel {
         }
     }
 
-    /// Keys leading to the value under the cursor.
-    pub fn selected_path(&self) -> Vec<TableKey> {
-        self.doc
-            .as_ref()
-            .map_or_else(Vec::new, |d| d.path_at(self.cursor.max(0) as usize))
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
-    fn len(&self) -> i32 {
-        self.doc.as_ref().map_or(0, |d| d.len() as i32)
+    /// Keep the cursor and scroll offset in range, with the cursor on
+    /// screen. The horizontal offset is only limited by
+    /// [`RawViewAction::Right`], so that scrolling vertically past short
+    /// lines doesn't change it.
+    pub fn clamp(&mut self) {
+        let height = self.size.y.max(1);
+        self.cursor = self.cursor.clamp(0, (self.len - 1).max(0));
+        if self.cursor < self.offset.y {
+            self.offset.y = self.cursor;
+        }
+        if self.cursor >= self.offset.y + height {
+            self.offset.y = self.cursor - height + 1;
+        }
+        let max_y = (self.len - self.size.y).max(0);
+        self.offset.y = self.offset.y.clamp(0, max_y);
+        self.offset.x = self.offset.x.max(0);
+    }
+
+    /// Select a line.
+    pub fn select(&mut self, line: i32) {
+        self.cursor = line;
+        self.clamp();
+    }
+
+    /// Scroll by (lines, characters), e.g. with the mouse. The cursor is
+    /// taken along if it would leave the screen.
+    pub fn scroll_by(&mut self, by: Point) {
+        let height = self.size.y.max(1);
+        let max_y = (self.len - self.size.y).max(0);
+        self.offset += by;
+        self.offset.y = self.offset.y.clamp(0, max_y);
+        self.cursor = (self.cursor).clamp(self.offset.y, self.offset.y + height - 1);
+        self.clamp();
+    }
+
+    /// Scroll right, but not past the end of the widest visible line, which
+    /// has `widest` characters.
+    pub fn scroll_right(&mut self, widest: i32) {
+        let max_x = (widest - self.size.x).max(0);
+        if self.offset.x < max_x {
+            self.offset.x = (self.offset.x + HORIZONTAL_STEP).min(max_x);
+        }
+    }
+
+    /// First and last visible line (counted from 1) and the number of lines.
+    pub fn position(&self) -> (i32, i32, i32) {
+        let first = (self.offset.y + 1).min(self.len);
+        let last = (self.offset.y + self.size.y).min(self.len);
+        (first, last, self.len)
+    }
+
+    /// Start the `recenter` cycle over.
+    pub fn reset_recenter(&mut self) {
+        self.recenter_step = 0;
+    }
+
+    /// Scroll so that the cursor line is in the middle, at the top or at the
+    /// bottom of the screen, depending on `recenter_step`. The view still
+    /// doesn't scroll past the end of the document (see [`Self::clamp`]).
+    fn recenter(&mut self) {
+        let height = self.size.y.max(1);
+        self.offset.y = match self.recenter_step {
+            0 => self.cursor - height / 2,
+            1 => self.cursor,
+            _ => self.cursor - height + 1,
+        };
+        self.recenter_step = (self.recenter_step + 1) % 3;
+    }
+
+    /// Perform a scrolling action. Returns `false` if `action` needs the
+    /// document: [`RawViewAction::Right`] (see [`Self::scroll_right`]),
+    /// `Enter` and `CopyContent`.
+    pub fn do_action(&mut self, action: RawViewAction) -> bool {
+        use RawViewAction::*;
+        let page = self.size.y.max(1);
+        if action != Recenter {
+            self.recenter_step = 0;
+        }
+        match action {
+            Recenter => self.recenter(),
+            Up => self.cursor -= 1,
+            Down => self.cursor += 1,
+            Left => self.offset.x -= HORIZONTAL_STEP,
+            FirstLine => self.cursor = 0,
+            LastLine => self.cursor = self.len,
+            NextPage => {
+                self.offset.y += page;
+                self.cursor += page;
+            }
+            PrevPage => {
+                self.offset.y -= page;
+                self.cursor -= page;
+            }
+            FirstCol => self.offset.x = 0,
+            Right | Enter | CopyContent => return false,
+        }
+        self.clamp();
+        true
+    }
+}
+
+/// Scrollable view of a [`RawDoc`], with a line cursor.
+#[derive(Default)]
+pub struct RawViewPanel {
+    nav: RawViewNav,
+    pub doc: Option<Arc<RawDoc>>,
+    region: Region,
+}
+
+impl Deref for RawViewPanel {
+    type Target = RawViewNav;
+    fn deref(&self) -> &RawViewNav {
+        &self.nav
+    }
+}
+
+impl DerefMut for RawViewPanel {
+    fn deref_mut(&mut self) -> &mut RawViewNav {
+        &mut self.nav
+    }
+}
+
+fn line_width(line: &Line) -> i32 {
+    line.iter().map(|(s, _)| s.chars().count() as i32).sum()
+}
+
+impl RawViewPanel {
+    pub fn resize(&mut self, region: Region) {
+        self.region = region;
+        self.nav.set_size(region.size);
+    }
+
+    /// Show a new document, with the scroll offset and cursor of `state`.
+    pub fn update(&mut self, doc: Arc<RawDoc>, state: RawViewState) {
+        self.nav.begin(doc.len(), state);
+        self.doc = Some(doc);
     }
 
     fn visible_lines(&self) -> Vec<Line> {
@@ -555,45 +699,10 @@ impl RawViewPanel {
         }
     }
 
-    /// Keep the cursor and scroll offset in range, with the cursor on
-    /// screen. The horizontal offset is only limited by
-    /// [`RawViewAction::Right`], so that scrolling vertically past short
-    /// lines doesn't change it.
-    pub fn clamp(&mut self) {
-        let len = self.len();
-        let height = self.region.height().max(1);
-        self.cursor = self.cursor.clamp(0, (len - 1).max(0));
-        if self.cursor < self.offset.y {
-            self.offset.y = self.cursor;
-        }
-        if self.cursor >= self.offset.y + height {
-            self.offset.y = self.cursor - height + 1;
-        }
-        let max_y = (len - self.region.height()).max(0);
-        self.offset.y = self.offset.y.clamp(0, max_y);
-        self.offset.x = self.offset.x.max(0);
-    }
-
-    /// Scroll right, but not past the end of the widest visible line.
-    fn scroll_right(&mut self) {
-        let widest = self
-            .visible_lines()
-            .iter()
-            .map(line_width)
-            .max()
-            .unwrap_or(0);
-        let max_x = (widest - self.region.width()).max(0);
-        if self.offset.x < max_x {
-            self.offset.x = (self.offset.x + HORIZONTAL_STEP).min(max_x);
-        }
-    }
-
-    /// First and last visible line (counted from 1) and the number of lines.
-    pub fn position(&self) -> (i32, i32, i32) {
-        let len = self.len();
-        let first = (self.offset.y + 1).min(len);
-        let last = (self.offset.y + self.region.height()).min(len);
-        (first, last, len)
+    /// Width of the widest visible line.
+    pub fn widest(&self) -> i32 {
+        let lines = self.visible_lines();
+        lines.iter().map(line_width).max().unwrap_or(0)
     }
 
     pub fn draw(&self, screen: &mut Screen) {
@@ -615,55 +724,6 @@ impl RawViewPanel {
             let width = (line_width(line) - indent).max(1);
             region.chgat(screen, Point::new(y, indent), width, A_REVERSE);
         }
-    }
-
-    /// Start the `recenter` cycle over.
-    pub fn reset_recenter(&mut self) {
-        self.recenter_step = 0;
-    }
-
-    /// Scroll so that the cursor line is in the middle, at the top or at the
-    /// bottom of the screen, depending on `recenter_step`. The view still
-    /// doesn't scroll past the end of the document (see [`Self::clamp`]).
-    fn recenter(&mut self) {
-        let height = self.region.height().max(1);
-        self.offset.y = match self.recenter_step {
-            0 => self.cursor - height / 2,
-            1 => self.cursor,
-            _ => self.cursor - height + 1,
-        };
-        self.recenter_step = (self.recenter_step + 1) % 3;
-    }
-
-    /// Perform a scrolling action. Returns `false` if `action` is not
-    /// handled by the panel itself.
-    pub fn do_action(&mut self, action: RawViewAction) -> bool {
-        use RawViewAction::*;
-        let page = self.region.height().max(1);
-        if action != Recenter {
-            self.recenter_step = 0;
-        }
-        match action {
-            Recenter => self.recenter(),
-            Up => self.cursor -= 1,
-            Down => self.cursor += 1,
-            Left => self.offset.x -= HORIZONTAL_STEP,
-            Right => self.scroll_right(),
-            FirstLine => self.cursor = 0,
-            LastLine => self.cursor = self.len(),
-            NextPage => {
-                self.offset.y += page;
-                self.cursor += page;
-            }
-            PrevPage => {
-                self.offset.y -= page;
-                self.cursor -= page;
-            }
-            FirstCol => self.offset.x = 0,
-            Enter | CopyContent => return false,
-        }
-        self.clamp();
-        true
     }
 }
 
@@ -808,9 +868,10 @@ mod tests {
         assert_eq!((p.cursor, p.offset.y), (0, 0));
         p.do_action(RawViewAction::Up);
         assert_eq!((p.cursor, p.offset.y), (0, 0));
-        assert_eq!(p.selected_path(), vec![]);
+        let path = |p: &RawViewPanel| p.doc.as_ref().unwrap().path_at(p.cursor as usize);
+        assert_eq!(path(&p), vec![]);
         p.do_action(RawViewAction::Down);
-        assert_eq!(p.selected_path(), vec![TableKey::Int(0)]);
+        assert_eq!(path(&p), vec![TableKey::Int(0)]);
     }
 
     #[test]

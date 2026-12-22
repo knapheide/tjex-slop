@@ -4,14 +4,17 @@ use std::cmp::Ordering;
 use std::collections::HashSet;
 
 use indexmap::{IndexMap, IndexSet};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::error::{Result, TjexError};
 use crate::json::{Hex, Num, dumps_str};
 use crate::point::Point;
 use crate::screen::{
     A_DIM, A_NORMAL, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED,
     COLOR_YELLOW, Region, Screen, color_pair,
 };
+use crate::table_nav::{TableShape, TableView};
 
 /// Key of a table row or column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -245,7 +248,8 @@ fn integer_digits_of(v: i32) -> i32 {
 }
 
 /// How integers in table cells are displayed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum IntFormat {
     #[default]
     Decimal,
@@ -574,6 +578,40 @@ impl Table {
         };
         table.build_formatters();
         table
+    }
+}
+
+impl Table {
+    /// Show the table in `view` (cell widths are only applied when drawing).
+    pub fn set_view(&mut self, view: TableView) {
+        self.set_int_format(view.int_format);
+        if self.transposed != view.transposed {
+            *self = self.transposed();
+        }
+    }
+
+    /// The shape of the table as it is shown in `view`.
+    pub fn shape(&self, view: TableView) -> TableShape {
+        TableShape {
+            view,
+            rows: self.row_keys.len(),
+            widths: (self.col_formatters.iter())
+                .map(|f| f.final_width(view.max_cell_width))
+                .collect(),
+        }
+    }
+
+    /// Row and column key of the JSON value for a cell in data coordinates.
+    pub fn keys_at(&self, cursor: Point) -> Result<(&TableKey, &TableKey)> {
+        let (rows, cols) = if self.transposed {
+            (&self.col_keys, &self.row_keys)
+        } else {
+            (&self.row_keys, &self.col_keys)
+        };
+        match (rows.get(cursor.y as usize), cols.get(cursor.x as usize)) {
+            (Some(row), Some(col)) => Ok((row, col)),
+            _ => Err(TjexError::new("Table is empty")),
+        }
     }
 }
 
