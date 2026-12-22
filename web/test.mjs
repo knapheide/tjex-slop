@@ -173,7 +173,13 @@ test("C-l and M-l recenter the table", async () => {
   // Every other key starts the cycle over, bound or not; so does the mouse.
   const restarts = {
     "M-l": () => press(page, "Alt+l"), h: () => press(page, "h"), F9: () => press(page, "F9"),
-    wheel: async () => { await page.mouse.move(200, 200); await page.mouse.wheel(0, 40); await settle(page); },
+    wheel: async () => {
+      const { y } = await scroll(page);
+      await page.mouse.move(200, 200);
+      await page.mouse.wheel(0, 40); // does not wait for the page to scroll
+      await page.waitForFunction((y) => Math.abs(document.getElementById("grid").scrollTop - y) <= 1, y + 40);
+      await settle(page);
+    },
   };
   for (const [name, restart] of Object.entries(restarts)) {
     await press(page, "Control+l");
