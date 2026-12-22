@@ -59,19 +59,23 @@ Differences to the terminal version:
 
 ## How it works
 
-![How it works: on the page, index.html talks to an editor instance of tjex_web.wasm for key handling and sends requests by postMessage to a Web Worker; there a data instance of tjex_web.wasm runs filters with jaq and builds tables and the raw view with the tjex core.](architecture.svg)
+![How it works: on the page, index.html talks to a page instance of tjex_web.wasm, which runs the tjex session, and sends requests by postMessage to a Web Worker; there a data instance of tjex_web.wasm runs filters with jaq and builds tables and the raw view with the tjex core.](architecture.svg)
 
-* `src/lib.rs` is the whole interface: `tjex_call` takes a JSON request (`load`, `run`, `layout`, `rows`, `rewrite`, `cell`, `output`, `raw_lines`, `raw_text`, `raw_enter`, …) and returns a JSON response.
+* `src/lib.rs` is the whole interface: `tjex_call` takes a JSON request and returns a JSON response.
+  The page uses two instances of the module, one for the session and one for the data.
   The module has no imports, so the page needs no generated glue code.
+* `src/page.rs` is the session, on the page itself: tjex's own `Session` (`src/session.rs` in the main crate), which the terminal version uses as well.
+  It has the prompt, the key bindings, the cursors and scroll positions and what is remembered per filter, but not the data: it navigates the table by its number of rows and column widths.
+  The page tells it what happened (`key`, `call`, `select`, `finished`, …) together with the sizes and scroll position on screen; the response says what to show and lists the `Effect`s to carry out, which `EFFECTS` in `index.html` does, mostly with a request to the worker.
+  It answers each key press at once and is never restarted, so the prompt and its history survive cancelled filters.
+  A hidden textarea keeps the focus, so pasting, dead keys and input methods still work.
+* `src/data.rs` is the data, in the Web Worker (`load`, `run`, `layout`, `rows`, `rewrite`, `cell`, `output`, `raw_lines`, `raw_text`, `raw_enter`).
 * `run` executes the filter with jaq (with tjex's builtins module `jq/tjex.jq` prepended, like the terminal's `Prelude::Inline`, see `src/jaq.rs`) and builds the table with tjex's `json_to_table` and the raw view with its `RawDoc`.
 * `rows` renders table cells with tjex's own `JsonCellFormatter` into a one-line `Screen` and returns the characters with their styles, so number alignment, hex display, scientific notation and truncation are exactly the terminal version's.
   Rows are fetched in chunks as you scroll; the grid is virtualized in both directions, so large tables stay fast.
   `raw_lines` does the same for the raw view, whose lines `RawDoc` generates on demand.
-* A second instance of the module runs on the page itself for key handling (`key`, `prompt_*`, see `src/editor.rs`): it dispatches key names like `Tjex::handle_key` and holds the prompt as tjex's `TextEditPanel`.
-  It answers each key press at once and is never restarted, so the prompt and its history survive cancelled filters.
-  A hidden textarea keeps the focus, so pasting, dead keys and input methods still work.
-* `rewrite` turns a table action into a new filter with `tjex::table_actions::rewrite_prompt`, which the terminal version uses as well.
+* `rewrite` turns a table action into a new filter with `tjex::table_actions::rewrite`, which the terminal version uses as well.
 * The worker keeps typing responsive, as tjex's background jq process does.
-  If a filter is still running when the prompt changes again (e.g. an endless `repeat`), the worker is terminated and restarted, the way tjex kills an outdated jq process.
+  If a filter is still running when the prompt changes again (e.g. an endless `repeat`), the worker is terminated and restarted, the way tjex kills an outdated jq process, and first restores the output that is shown.
 
 The tjex crate is used with `default-features = false`, which leaves out the terminal application (`clap`, `crossterm`, `tempfile`).
