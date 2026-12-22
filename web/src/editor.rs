@@ -13,7 +13,7 @@ use tjex::bindings::KeyBindings;
 use tjex::keys::reverse_alias;
 use tjex::raw_view::{RawViewAction, raw_view_bindings};
 use tjex::table_panel::{TableAction, table_bindings};
-use tjex::text_panel::{PromptAction, TextEditPanel, prompt_bindings};
+use tjex::text_panel::{PromptAction, TextEditPanel, inserted_char, prompt_bindings};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -43,15 +43,6 @@ impl Default for Editor {
     }
 }
 
-/// A character that may be inserted into the prompt.
-fn insertable(text: &str) -> Option<char> {
-    let mut chars = text.chars();
-    match (chars.next(), chars.next()) {
-        (Some(c), None) if c != '\n' && !c.is_control() => Some(c),
-        _ => None,
-    }
-}
-
 impl Editor {
     /// Handle a key press in `panel`. `text` is the character the keyboard
     /// layout produced, if any: it is inserted when `key` is not bound (e.g.
@@ -74,12 +65,12 @@ impl Editor {
             Panel::Prompt => match self.prompt_bindings.get(key) {
                 Some(action) => response = self.prompt_action(action),
                 None => {
-                    if let Some(c) = insertable(key) {
+                    if let Some(c) = inserted_char(key) {
                         self.prompt.insert_char(c);
                     } else {
                         response = self.global(self.global_bindings.get(key));
                         if response.get("unhandled").is_some()
-                            && let Some(c) = text.and_then(insertable)
+                            && let Some(c) = text.and_then(inserted_char)
                         {
                             self.prompt.insert_char(c);
                             response = json!({});
@@ -95,25 +86,23 @@ impl Editor {
     /// Run a function by its name in the hotkey list (`panel` is `global`,
     /// `prompt` or `table`), as if one of its keys had been pressed.
     pub fn call(&mut self, panel: &str, name: &str) -> Value {
-        fn find<A: Copy>(b: &KeyBindings<A>, name: &str) -> Option<A> {
-            b.functions
-                .iter()
-                .find(|f| f.name == name)
-                .map(|f| f.action)
-        }
         let mut response = match panel {
-            "global" => match find(&self.global_bindings, name) {
+            "global" => match self.global_bindings.find(name) {
                 Some(action) => self.global(Some(action)),
                 None => json!({ "unhandled": true }),
             },
-            "prompt" => match find(&self.prompt_bindings, name) {
+            "prompt" => match self.prompt_bindings.find(name) {
                 Some(action) => self.prompt_action(action),
                 None => json!({ "unhandled": true }),
             },
-            "table" => find(&self.table_bindings, name).map_or(json!({ "unhandled": true }), table),
-            "raw_view" => {
-                (find(&self.raw_view_bindings, name)).map_or(json!({ "unhandled": true }), raw_view)
-            }
+            "table" => self
+                .table_bindings
+                .find(name)
+                .map_or(json!({ "unhandled": true }), table),
+            "raw_view" => self
+                .raw_view_bindings
+                .find(name)
+                .map_or(json!({ "unhandled": true }), raw_view),
             _ => json!({ "unhandled": true }),
         };
         response["state"] = self.state();

@@ -50,6 +50,14 @@ impl<A: Copy> KeyBindings<A> {
         self.bindings.get(key).map(|&i| self.functions[i].action)
     }
 
+    /// The action of the function called `name`.
+    pub fn find(&self, name: &str) -> Option<A> {
+        self.functions
+            .iter()
+            .find(|f| f.name == name)
+            .map(|f| f.action)
+    }
+
     /// Bind `key` (possibly an alias) to the function called `name`.
     pub fn bind(&mut self, key: &str, name: &str) -> Result<(), String> {
         let index = self
