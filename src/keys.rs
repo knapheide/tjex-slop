@@ -16,6 +16,7 @@ pub const KEY_ALIASES: &[(&str, &str)] = &[
     ("C-e", "\x05"),
     ("C-a", "\x01"),
     ("C-k", "\x0b"),
+    ("C-l", "\x0c"),
     ("C-<delete>", "kDC5"),
     ("C-<backspace>", "\x08"),
     ("C-f", "\x06"),

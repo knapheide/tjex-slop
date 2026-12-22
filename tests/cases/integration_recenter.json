@@ -1,0 +1,492 @@
+{
+  "description": "C-l scrolls the selected row (or the raw view's cursor line) to the middle, the top, then the bottom of the screen without moving the cursor.\nM-l does the same for the selected column: middle, left edge, right edge.\nAny other key, including ones handled by the app such as M-o, starts the cycle over.",
+  "screen_shape": [
+    9,
+    50
+  ],
+  "inputs": [
+    [
+      [
+        {
+          "a": 0,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 1,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 2,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 3,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 4,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 5,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 6,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 7,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 8,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 9,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 10,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 11,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 12,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 13,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 14,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 15,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 16,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 17,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 18,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 19,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 20,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 21,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 22,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 23,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 24,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 25,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 26,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 27,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 28,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        },
+        {
+          "a": 29,
+          "b": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "c": "cccccccccccccccccccccccccccccc",
+          "d": "dddddddddddddddddddddddddddddd"
+        }
+      ]
+    ]
+  ],
+  "commands": [
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        " 0 {…}  0 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        " 1 {…}  1 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        " 2 {…}  2 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        " 3 {…}  3 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        " 4 {…}  4 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "type",
+      "text": "nnnnnnnnnnnnnnn"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        "11 {…} 11 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "12 {…} 12 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "13 {…} 13 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "14 {…} 14 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "15 {…} 15 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        "13 {…} 13 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "14 {…} 14 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "15 {…} 15 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "16 {…} 16 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "17 {…} 17 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        "15 {…} 15 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "16 {…} 16 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "17 {…} 17 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "18 {…} 18 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "19 {…} 19 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        "11 {…} 11 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "12 {…} 12 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "13 {…} 13 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "14 {…} 14 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "15 {…} 15 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        "13 {…} 13 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "14 {…} 14 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "15 {…} 15 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "16 {…} 16 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "17 {…} 17 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "input",
+      "key": "M-o"
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV     a  b                              c        ",
+        "13 {…} 13 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "14 {…} 14 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "15 {…} 15 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "16 {…} 16 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "17 {…} 17 bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "type",
+      "text": "fff"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV                  c                             ",
+        "13 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "14 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "15 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "16 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "17 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV         c                              d       ",
+        "13 bbbbbbb cccccccccccccccccccccccccccccc dddddddd",
+        "14 bbbbbbb cccccccccccccccccccccccccccccc dddddddd",
+        "15 bbbbbbb cccccccccccccccccccccccccccccc dddddddd",
+        "16 bbbbbbb cccccccccccccccccccccccccccccc dddddddd",
+        "17 bbbbbbb cccccccccccccccccccccccccccccc dddddddd",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV c                              d               ",
+        "13 cccccccccccccccccccccccccccccc dddddddddddddddd",
+        "14 cccccccccccccccccccccccccccccc dddddddddddddddd",
+        "15 cccccccccccccccccccccccccccccc dddddddddddddddd",
+        "16 cccccccccccccccccccccccccccccc dddddddddddddddd",
+        "17 cccccccccccccccccccccccccccccc dddddddddddddddd",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "M-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "VV                  c                             ",
+        "13 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "14 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "15 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "16 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "17 bbbbbbbbbbbbbbbb cccccccccccccccccccccccccccccc",
+        "                                                  ",
+        ">                                                 ",
+        "                                                  "
+      ]
+    },
+    {
+      "op": "input",
+      "key": "\t"
+    },
+    {
+      "op": "type",
+      "text": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "    \"d\": \"dddddddddddddddddddddddddddddd\"         ",
+        "  },                                              ",
+        "  {                                               ",
+        "    \"a\": 6,                                       ",
+        "    \"b\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",        ",
+        "    \"c\": \"cccccccccccccccccccccccccccccc\",        ",
+        "                                                  ",
+        ">                                                 ",
+        "                                         36-41/182"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "  {                                               ",
+        "    \"a\": 6,                                       ",
+        "    \"b\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",        ",
+        "    \"c\": \"cccccccccccccccccccccccccccccc\",        ",
+        "    \"d\": \"dddddddddddddddddddddddddddddd\"         ",
+        "  },                                              ",
+        "                                                  ",
+        ">                                                 ",
+        "                                         38-43/182"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "    \"c\": \"cccccccccccccccccccccccccccccc\",        ",
+        "    \"d\": \"dddddddddddddddddddddddddddddd\"         ",
+        "  },                                              ",
+        "  {                                               ",
+        "    \"a\": 7,                                       ",
+        "    \"b\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",        ",
+        "                                                  ",
+        ">                                                 ",
+        "                                         41-46/182"
+      ]
+    },
+    {
+      "op": "input",
+      "key": "C-l"
+    },
+    {
+      "op": "expect",
+      "timeout": 1,
+      "content": [
+        "    \"d\": \"dddddddddddddddddddddddddddddd\"         ",
+        "  },                                              ",
+        "  {                                               ",
+        "    \"a\": 6,                                       ",
+        "    \"b\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",        ",
+        "    \"c\": \"cccccccccccccccccccccccccccccc\",        ",
+        "                                                  ",
+        ">                                                 ",
+        "                                         36-41/182"
+      ]
+    }
+  ]
+}

@@ -69,10 +69,10 @@
         "│ M->            last_row             Jump to last row                 │",
         "│ <pgdn>         next_page                                             │",
         "│ <pgup>         prev_page                                             │",
+        "│ C-l            recenter             Scroll so that the selected row… │",
+        "│ M-l            recenter_horizontal  Scroll so that the selected col… │",
         "│ <end> C-e      last_col             Jump to last column              │",
-        "│ <home> C-a     first_col            Jump to first column             │",
-        "│ l              full_width           Toggle: rendering all cells wit… │",
-        "└─────────────────────────────────────────────── ESC: close · 1-12/40 ─┘",
+        "└─────────────────────────────────────────────── ESC: close · 1-12/42 ─┘",
         ">                                                                       ",
         "                                                                        "
       ]
@@ -86,6 +86,8 @@
       "timeout": 1,
       "content": [
         "┌─ Hotkeys ────────────────────────────────────────────────────────────┐",
+        "│ <home> C-a     first_col            Jump to first column             │",
+        "│ l              full_width           Toggle: rendering all cells wit… │",
         "│ +              inc_width            Increase max_cell_width by one   │",
         "│ -              dec_width            Decrease max_cell_width by one   │",
         "│ M-w            copy_content         Copy output of current command … │",
@@ -96,9 +98,7 @@
         "│ e              expand_col           Expand the selected column       │",
         "│ A              expand_all_rows      Expand all rows by one level     │",
         "│ a              expand_all_cols      Expand all columns by one level  │",
-        "│ K Z            delete_row           Delete the selected row          │",
-        "│ k              delete_col           Delete the selected column       │",
-        "└────────────────────────────────────────────── ESC: close · 13-24/40 ─┘",
+        "└────────────────────────────────────────────── ESC: close · 13-24/42 ─┘",
         ">                                                                       ",
         "                                                                        "
       ]
@@ -112,6 +112,8 @@
       "timeout": 1,
       "content": [
         "┌─ Hotkeys ────────────────────────────────────────────────────────────┐",
+        "│ <home> C-a     first_col            Jump to first column             │",
+        "│ l              full_width           Toggle: rendering all cells wit… │",
         "│ +              inc_width            Increase max_cell_width by one   │",
         "│ -              dec_width            Decrease max_cell_width by one   │",
         "│ M-w            copy_content         Copy output of current command … │",
@@ -122,9 +124,7 @@
         "│ e              expand_col           Expand the selected column       │",
         "│ A              expand_all_rows      Expand all rows by one level     │",
         "│ a              expand_all_cols      Expand all columns by one level  │",
-        "│ K Z            delete_row           Delete the selected row          │",
-        "│ k              delete_col           Delete the selected column       │",
-        "└────────────────────────────────────────────── ESC: close · 13-24/40 ─┘",
+        "└────────────────────────────────────────────── ESC: close · 13-24/42 ─┘",
         ">                                                                       ",
         "                                                                        "
       ]
@@ -177,10 +177,10 @@
         "│ M->            last_line        Jump to last line                    │",
         "│ <pgdn>         next_page                                             │",
         "│ <pgup>         prev_page                                             │",
+        "│ C-l            recenter         Scroll so that the cursor line is i… │",
         "│ <home> C-a     first_col        Scroll back to the start of the lin… │",
         "│ RET            enter            Enter the value under the cursor by… │",
-        "│ M-w            copy_content     Copy the content as shown to clipbo… │",
-        "└─────────────────────────────────────────────── ESC: close · 1-12/22 ─┘",
+        "└─────────────────────────────────────────────── ESC: close · 1-12/23 ─┘",
         ">                                                                       ",
         "                                                                 1-10/10"
       ]

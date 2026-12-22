@@ -141,6 +141,8 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `M->` | last_row | Jump to last row |
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
+| `C-l` | recenter | Scroll so that the selected row is in the middle of the screen. Repeat to move it to the top, then to the bottom.  |
+| `M-l` | recenter_horizontal | Scroll so that the selected column is in the middle of the screen. Repeat to move it to the left edge, then to the right edge.  |
 | `KEY_END` <br> `C-e` | last_col | Jump to last column |
 | `KEY_HOME` <br> `C-a` | first_col | Jump to first column |
 | `l` | full_width | Toggle: rendering all cells with their full width vs. max_cell_width |
@@ -175,6 +177,7 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `M->` | last_line | Jump to last line |
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
+| `C-l` | recenter | Scroll so that the cursor line is in the middle of the screen. Repeat to move it to the top, then to the bottom.  |
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
 | `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
