@@ -273,7 +273,9 @@ const S = {
   rows: new Map(),             // row index -> rendered row
   requested: new Set(),        // row chunks being fetched
   cursor: { r: 0, c: 0 },      // on screen
-  memory: new Map(),           // filter -> {r, c, transposed} in data coordinates (like table_cursor_history)
+  memory: new Map(),           // filter -> tableState() (like table_cursor_history)
+  pendingScroll: null,         // {y, x, free} to scroll the next layout to, see applyScroll
+  recenter: { kind: null, step: 0 }, // next position in the recenter cycle, see recenterStep
   running: null, queued: null, lastRunOk: false,
   panel: "prompt",             // the panel that had the focus last: prompt, table or raw_view
   // The raw view of the latest output (like RawViewPanel): its filter, number
@@ -342,7 +344,7 @@ async function pump() {
   }
   // Like tjex, remember the shown table's state before looking one up:
   // re-running the shown filter (C-g) keeps its orientation and cursor.
-  const remember = () => { if (S.current !== null) S.memory.set(S.current, { ...toData(S.cursor), transposed: S.transposed }); };
+  const remember = () => { if (S.current !== null) S.memory.set(S.current, tableState()); };
   remember();
   const mem = S.memory.get(filter);
   const v = { ...view(), transposed: mem ? mem.transposed : false };
@@ -372,8 +374,9 @@ async function pump() {
   S.tableEngine = S.engine.generation;
   S.transposed = m ? m.transposed : false;
   S.cursor = m ? (S.transposed ? { r: m.c, c: m.r } : { r: m.r, c: m.c }) : { r: 0, c: 0 };
+  S.pendingScroll = m ? { y: m.y, x: m.x, free: m.free } : { y: 0, x: 0 };
   if (S.transposed !== v.transposed) await relayout(); // the result was laid out for the old orientation
-  else { setTable(res.ok.table); scrollToCursor(); }
+  else { setTable(res.ok.table); applyScroll(); }
   if (toTable) toMain();
 }
 
@@ -390,8 +393,8 @@ function setTable(t) {
 async function relayout() {
   if (S.current === null) return;
   const res = await S.engine.post({ op: "layout", view: view() });
-  if (res.ok) setTable(res.ok);
-  scrollToCursor();
+  if (res.ok) { setTable(res.ok); applyScroll(); }
+  else scrollToCursor();
 }
 
 // ---------------------------------------------------------------- the table
@@ -525,16 +528,87 @@ function clampCursor() {
   S.cursor.c = Math.max(0, Math.min(S.cursor.c, t.cols - 1));
 }
 
-function scrollToCursor() {
-  if (!S.table || !S.table.cols) return draw();
+/** The cursor's column: its start and width, and the width visible beside the row headers. */
+function cursorColumn() {
+  return {
+    x: (colX[S.cursor.c] - headerW - 1) * CW, w: S.table.widths[S.cursor.c + 1] * CW,
+    visible: $("grid").clientWidth - (headerW + 1) * CW,
+  };
+}
+
+/** The scroll position closest to the current one that shows the cursor. */
+function scrollShowingCursor() {
   const g = $("grid");
-  const y = RH * (S.cursor.r + 1);
-  if (y < g.scrollTop + RH) g.scrollTop = y - RH;
-  else if (y + RH > g.scrollTop + g.clientHeight) g.scrollTop = y + RH - g.clientHeight;
-  const x = (colX[S.cursor.c] - headerW - 1) * CW, w = S.table.widths[S.cursor.c + 1] * CW;
-  const visible = g.clientWidth - (headerW + 1) * CW;
-  if (x < g.scrollLeft) g.scrollLeft = x;
-  else if (x + w > g.scrollLeft + visible) g.scrollLeft = Math.min(x, x + w - visible);
+  let y = g.scrollTop, x = g.scrollLeft;
+  const top = RH * S.cursor.r;
+  if (top < y) y = top;
+  else if (top + 2 * RH > y + g.clientHeight) y = top + 2 * RH - g.clientHeight;
+  const col = cursorColumn();
+  if (col.x < x) x = col.x;
+  else if (col.x + col.w > x + col.visible) x = Math.min(col.x, col.x + col.w - col.visible);
+  return { y, x };
+}
+
+function scrollToCursor() {
+  if (S.table && S.table.cols) {
+    const g = $("grid"), { y, x } = scrollShowingCursor();
+    if (y !== g.scrollTop) g.scrollTop = y;
+    if (x !== g.scrollLeft) g.scrollLeft = x;
+  }
+  draw();
+}
+
+/**
+ * What to remember for the shown filter, like TablePanel::state: the cursor in
+ * data coordinates, the scroll position (in pixels) and the orientation. Unlike
+ * in the terminal, the cursor may be scrolled off the screen; `free` says so.
+ */
+function tableState() {
+  let scroll = S.pendingScroll;
+  if (!scroll) {
+    const g = $("grid"), y = g.scrollTop, x = g.scrollLeft;
+    const near = S.table && S.table.cols ? scrollShowingCursor() : { y, x };
+    // Browsers round scroll positions to device pixels.
+    scroll = { y, x, free: Math.abs(near.y - y) > 1 || Math.abs(near.x - x) > 1 };
+  }
+  return { ...toData(S.cursor), ...scroll, transposed: S.transposed };
+}
+
+/** After a new layout: go to the pending scroll position, and on to the cursor unless it was off screen there. */
+function applyScroll() {
+  const p = S.pendingScroll;
+  S.pendingScroll = null;
+  if (p) {
+    $("grid").scrollTop = p.y;
+    $("grid").scrollLeft = p.x;
+    if (p.free) return draw();
+  }
+  scrollToCursor();
+}
+
+/** Like tjex's recenter_step: 0, 1, 2, 0, ... while the same `kind` of recenter is repeated. */
+function recenterStep(kind) {
+  const step = S.recenter.kind === kind ? S.recenter.step : 0;
+  S.recenter = { kind, step: (step + 1) % 3 };
+  return step;
+}
+/** Any other key or action starts the cycle over. */
+function resetRecenter() { S.recenter.kind = null; }
+
+/** Like TablePanel::recenter: the cursor's row in the middle, at the top, at the bottom. */
+function recenterTable() {
+  if (!S.table) return;
+  const g = $("grid"), top = RH * S.cursor.r;
+  g.scrollTop = [top - RH * Math.floor(pageRows() / 2), top, top + 2 * RH - g.clientHeight][recenterStep("table")];
+  draw();
+}
+
+/** Like TablePanel::recenter_horizontal: the cursor's column in the middle, at the left, at the right edge. */
+function recenterTableHorizontal() {
+  if (!S.table || !S.table.cols) return;
+  const { x, w, visible } = cursorColumn();
+  const left = [x + (w - visible) / 2, x, x + w - visible][recenterStep("table horizontal")];
+  $("grid").scrollLeft = Math.min(left, x); // a column wider than the screen stays left-aligned
   draw();
 }
 
@@ -653,24 +727,26 @@ async function rawEnter() {
   if (res.ok && res.ok.prompt !== null) setPrompt(res.ok.prompt);
 }
 
-/** Raw view functions, by their names in tjex (RawViewAction). */
+const RAW_STEP = 8; // characters scrolled by left and right
+/** Raw view functions, by their names in tjex (RawViewAction): called with S.raw and the page height. */
+const RAW_ACTIONS = {
+  Up: (R) => R.cursor--, Down: (R) => R.cursor++, Left: (R) => (R.x -= RAW_STEP),
+  Right: (R, page) => {
+    // Not past the end of the widest visible line.
+    let widest = 0;
+    for (let i = R.y; i < R.y + page; i++) if (R.lines.has(i)) widest = Math.max(widest, lineWidth(R.lines.get(i)));
+    const max = Math.max(0, widest - rawWidth());
+    if (R.x < max) R.x = Math.min(R.x + RAW_STEP, max);
+  },
+  FirstLine: (R) => (R.cursor = 0), LastLine: (R) => (R.cursor = R.len),
+  NextPage: (R, page) => { R.y += page; R.cursor += page; }, PrevPage: (R, page) => { R.y -= page; R.cursor -= page; },
+  FirstCol: (R) => (R.x = 0), Enter: () => rawEnter(),
+  CopyContent: async () => { const res = await S.engine.post({ op: "raw_text" }); if (res.ok) copy(res.ok.text); },
+  // Like RawViewPanel::recenter: the cursor line in the middle, at the top, at the bottom.
+  Recenter: (R, page) => (R.y = R.cursor - [Math.floor(page / 2), 0, page - 1][recenterStep("raw")]),
+};
 function doRaw(name) {
-  const R = S.raw, page = rawHeight(), step = 8;
-  const f = {
-    Up: () => R.cursor--, Down: () => R.cursor++, Left: () => (R.x -= step),
-    Right: () => {
-      // Not past the end of the widest visible line.
-      let widest = 0;
-      for (let i = R.y; i < R.y + page; i++) if (R.lines.has(i)) widest = Math.max(widest, lineWidth(R.lines.get(i)));
-      const max = Math.max(0, widest - rawWidth());
-      if (R.x < max) R.x = Math.min(R.x + step, max);
-    },
-    FirstLine: () => (R.cursor = 0), LastLine: () => (R.cursor = R.len),
-    NextPage: () => { R.y += page; R.cursor += page; }, PrevPage: () => { R.y -= page; R.cursor -= page; },
-    FirstCol: () => (R.x = 0), Enter: rawEnter,
-    CopyContent: async () => { const res = await S.engine.post({ op: "raw_text" }); if (res.ok) copy(res.ok.text); },
-  }[name];
-  if (f) f();
+  RAW_ACTIONS[name]?.(S.raw, rawHeight());
   drawRaw();
 }
 
@@ -799,6 +875,14 @@ function renderPrompt() {
 
 function setPrompt(text) { applyState(S.editor.call({ op: "prompt_set", text })); }
 
+/** Ask the editor what a key press or function (`req`) does. */
+function dispatch(req) {
+  const res = S.editor.call(req);
+  // Like Tjex::is_recenter_key: every other key restarts the cycle, even one that does nothing.
+  if (!/^Recenter/.test(res.table ?? res.raw_view ?? "")) resetRecenter();
+  return res;
+}
+
 /** Run what a key press asked for. */
 function handle(res) {
   if (res.state) applyState(res.state);
@@ -812,13 +896,11 @@ function handle(res) {
 
 async function act(action) {
   if (!S.table) return;
-  const res = await S.engine.post({ op: "rewrite", action, prompt: S.prompt.text, view: view(), row: S.cursor.r, col: S.cursor.c });
+  const { y, x } = tableState(), scroll = { y: Math.round(y), x: Math.round(x) };
+  const res = await S.engine.post({ op: "rewrite", action, prompt: S.prompt.text, view: view(), row: S.cursor.r, col: S.cursor.c, scroll });
   if (res.error) { setStatus(res.error); return; }
-  const { prompt, keep } = res.ok;
-  const d = toData(S.cursor);
-  // Column 0 holds the row summaries, so data cell (r, c) of the result is (c - 1, r + 1) here.
-  const mem = { all: d, row: { r: d.r, c: 0 }, col: { r: 0, c: d.c }, transposed: { r: Math.max(0, d.c - 1), c: d.r + 1 } }[keep];
-  if (mem) S.memory.set(prompt, { ...mem, transposed: S.transposed });
+  const { prompt, state } = res.ok;
+  if (state) S.memory.set(prompt, state);
   setPrompt(prompt);
 }
 
@@ -828,9 +910,7 @@ async function copy(text) {
 }
 async function copyCell() {
   const res = await S.engine.post({ op: "cell", prompt: S.current, view: view(), row: S.cursor.r, col: S.cursor.c });
-  if (!res.ok || res.ok.json === null) return;
-  const v = JSON.parse(res.ok.json);
-  copy(typeof v === "string" ? v : JSON.stringify(v));
+  if (res.ok && res.ok.text !== null) copy(res.ok.text);
 }
 async function copyOutput() {
   const res = await S.engine.post({ op: "output" });
@@ -840,33 +920,32 @@ async function copyOutput() {
 function pageRows() { return Math.max(1, Math.floor($("grid").clientHeight / RH) - 1); }
 
 /** Table functions, by their names in tjex (TableAction). */
-function doTable(name) {
-  const T = S.table;
-  const f = {
-    Up: () => moveCursor(-1), Down: () => moveCursor(1), Left: () => moveCursor(0, -1), Right: () => moveCursor(0, 1),
-    FirstRow: () => moveCursor(0, 0, { r: 0 }), LastRow: () => T && moveCursor(0, 0, { r: T.rows - 1 }),
-    NextPage: () => moveCursor(pageRows()), PrevPage: () => moveCursor(-pageRows()),
-    LastCol: () => T && moveCursor(0, 0, { c: T.cols - 1 }), FirstCol: () => moveCursor(0, 0, { c: 0 }),
-    FullWidth: () => { S.fullWidth = !S.fullWidth; relayout(); },
-    IncWidth: () => { S.width++; S.fullWidth = false; relayout(); },
-    DecWidth: () => { S.width = Math.max(1, S.width - 1); S.fullWidth = false; relayout(); },
-    CopyContent: copyOutput, CopyCellContent: copyCell,
-    EnterCell: () => act("enter_cell"), EnterRow: () => act("enter_row"),
-    ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),
-    ExpandAllRows: () => act("expand_all_rows"), ExpandAllCols: () => act("expand_all_cols"),
-    DeleteRow: () => act("delete_row"), DeleteCol: () => act("delete_col"),
-    SelectCol: () => act("select_col"), SortByCol: () => act("sort_by_col"),
-    TransposeData: () => act("transpose_data"),
-    HexSigned: () => setIntFormat("hex_signed"), HexTwosComplement: () => setIntFormat("hex_twos_complement"),
-    Transpose: toggleTranspose,
-    HighlightCross: () => { S.cross = !S.cross; draw(); },
-  }[name];
-  if (f) f();
-}
+const TABLE_ACTIONS = {
+  Up: () => moveCursor(-1), Down: () => moveCursor(1), Left: () => moveCursor(0, -1), Right: () => moveCursor(0, 1),
+  FirstRow: () => moveCursor(0, 0, { r: 0 }), LastRow: () => S.table && moveCursor(0, 0, { r: S.table.rows - 1 }),
+  NextPage: () => moveCursor(pageRows()), PrevPage: () => moveCursor(-pageRows()),
+  LastCol: () => S.table && moveCursor(0, 0, { c: S.table.cols - 1 }), FirstCol: () => moveCursor(0, 0, { c: 0 }),
+  FullWidth: () => { S.fullWidth = !S.fullWidth; relayout(); },
+  IncWidth: () => { S.width++; S.fullWidth = false; relayout(); },
+  DecWidth: () => { S.width = Math.max(1, S.width - 1); S.fullWidth = false; relayout(); },
+  CopyContent: copyOutput, CopyCellContent: copyCell,
+  EnterCell: () => act("enter_cell"), EnterRow: () => act("enter_row"),
+  ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),
+  ExpandAllRows: () => act("expand_all_rows"), ExpandAllCols: () => act("expand_all_cols"),
+  DeleteRow: () => act("delete_row"), DeleteCol: () => act("delete_col"),
+  SelectCol: () => act("select_col"), SortByCol: () => act("sort_by_col"),
+  TransposeData: () => act("transpose_data"),
+  HexSigned: () => setIntFormat("hex_signed"), HexTwosComplement: () => setIntFormat("hex_twos_complement"),
+  Transpose: toggleTranspose,
+  HighlightCross: () => { S.cross = !S.cross; draw(); },
+  Recenter: recenterTable, RecenterHorizontal: recenterTableHorizontal,
+};
+function doTable(name) { TABLE_ACTIONS[name]?.(); }
 function toggleTranspose() {
   if (!S.table) return;
   S.transposed = !S.transposed;
   S.cursor = { r: S.cursor.c, c: S.cursor.r };
+  S.pendingScroll = { y: 0, x: 0 }; // like tjex: scroll only as far as needed to show the cell
   relayout();
 }
 function setIntFormat(f) { S.intFormat = S.intFormat === f ? "decimal" : f; relayout(); }
@@ -874,13 +953,12 @@ function setIntFormat(f) { S.intFormat = S.intFormat === f ? "decimal" : f; rela
 /** Functions the terminal has but the browser can't do: not listed. */
 const TERMINAL_ONLY = new Set(["quit", "add_to_history"]);
 
-/** Global functions other than undo/redo (which the editor does itself). */
-function doGlobal(name) {
-  if (name === "ToggleActive") toggleActive();
-  else if (name === "ToggleRawView") toggleRaw();
-  else if (name === "Help") toggleHelp();
-  else if (name === "Reload") schedule(true);
-}
+/** Global functions other than undo/redo (which the editor does itself), by their names in tjex (GlobalAction). */
+const GLOBAL_ACTIONS = {
+  ToggleActive: () => toggleActive(), ToggleRawView: () => toggleRaw(),
+  Help: () => toggleHelp(), Reload: () => schedule(true),
+};
+function doGlobal(name) { GLOBAL_ACTIONS[name]?.(); }
 
 function focusPrompt() { $("pin").focus(); }
 function focusTable() { if (S.table) $("grid").focus(); }
@@ -899,7 +977,7 @@ function promptKeydown(e) {
   if (e.isComposing || e.metaKey) return;
   const k = keyName(e);
   if (!k || BROWSER_KEYS.has(k.name)) return;
-  const res = S.editor.call({ op: "key", panel: "prompt", key: k.name, text: k.text });
+  const res = dispatch({ op: "key", panel: "prompt", key: k.name, text: k.text });
   if (res.unhandled) return;
   e.preventDefault();
   e.stopPropagation();
@@ -914,7 +992,7 @@ function tableKeydown(e) {
   if (!k || BROWSER_KEYS.has(k.name)) return;
   const panel = S.rawActive ? "raw_view" : "table";
   if (panel === "table" && !S.table && k.name === "\t") return;
-  const res = S.editor.call({ op: "key", panel, key: k.name });
+  const res = dispatch({ op: "key", panel, key: k.name });
   if (res.unhandled) return;
   e.preventDefault();
   handle(res);
@@ -931,7 +1009,7 @@ async function setInput(files, name) {
   $("inputname").title = files.map((f) => f.name).join(", ");
   S.queued = null;
   const res = await S.engine.load(texts, $("slurp").checked, !!S.running);
-  S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear();
+  S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear(); S.pendingScroll = null;
   hideRaw();
   Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0, cursor: 0 });
   S.raw.gen++;
@@ -1080,7 +1158,7 @@ function runFunction(panel, name) {
     hideRaw();
     focusTable();
   } else focusPrompt();
-  handle(S.editor.call({ op: "call", panel, name }));
+  handle(dispatch({ op: "call", panel, name }));
 }
 
 const SIDE_MIN = 220;
@@ -1148,6 +1226,7 @@ function setFolded(folded) {
 function wire() {
   const g = $("grid");
   g.addEventListener("scroll", draw);
+  for (const type of ["mousedown", "wheel"]) $("main").addEventListener(type, resetRecenter, { passive: true });
   new ResizeObserver(() => { if (S.table) { sizeStage(); draw(); } }).observe(g);
   g.addEventListener("mousedown", (e) => {
     const c = e.target.closest(".cell");
@@ -1167,7 +1246,7 @@ function wire() {
   const historyUndoRedo = (name) => {
     if ($("pastedlg").open || !S.editor || !S.prompt) return false;
     const before = S.prompt.text;
-    handle(S.editor.call({ op: "call", panel: "global", name }));
+    handle(dispatch({ op: "call", panel: "global", name }));
     return S.prompt.text !== before;
   };
   window.addEventListener("mousedown", (e) => { if (historyButton(e)) e.preventDefault(); });

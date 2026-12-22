@@ -11,15 +11,15 @@ use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
 use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
 use crate::jq::{Jq, JqResult, PENDING_MESSAGE, append_selector, keys_to_selector};
-use crate::json::dumps;
+use crate::json::{copy_text, dumps};
 use crate::json_table::TableKey;
 use crate::log;
 use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
-use crate::table_actions::{KeepCursor, rewrite_prompt, rewrites_prompt};
+use crate::table_actions::{rewrite_prompt, rewrites_prompt};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
-use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, prompt_bindings};
+use crate::text_panel::{PromptAction, TextEditPanel, TextPanel, inserted_char, prompt_bindings};
 
 /// Something that can display the screen and deliver key presses.
 pub trait Ui {
@@ -354,11 +354,7 @@ impl Tjex {
     }
 
     fn copy_json(&self, value: &Value) -> Result<Option<Event>> {
-        let s = match value {
-            Value::String(s) => s.clone(),
-            v => dumps(v),
-        };
-        self.config.do_copy(&s)?;
+        self.config.do_copy(&copy_text(value))?;
         Ok(Some(Event::Status("Copied.".to_string())))
     }
 
@@ -447,19 +443,7 @@ impl Tjex {
             action if rewrites_prompt(action) => {
                 let (row, col) = (self.table.row_key()?, self.table.col_key()?);
                 let rewrite = rewrite_prompt(action, &self.prompt.content(), row, col)?;
-                let state = self.table.state();
-                let state = match rewrite.keep_cursor {
-                    KeepCursor::Nothing => None,
-                    KeepCursor::All => Some(state),
-                    KeepCursor::Row => Some(state.row_only()),
-                    KeepCursor::Col => Some(state.col_only()),
-                    KeepCursor::Transposed => Some(TableState {
-                        cursor: Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1),
-                        content_base: Point::ZERO,
-                        ..state
-                    }),
-                };
-                if let Some(state) = state {
+                if let Some(state) = rewrite.keep_cursor.apply(self.table.state()) {
                     self.table_cursor_history
                         .insert(rewrite.prompt.clone(), state);
                 }
@@ -557,16 +541,13 @@ impl Tjex {
             }
             Active::Prompt => match self.prompt_bindings.get(&key) {
                 Some(action) => self.do_prompt(action),
-                None => {
-                    let mut chars = key.chars();
-                    match (chars.next(), chars.next()) {
-                        (Some(c), None) if c != '\n' && !c.is_control() => {
-                            self.prompt.insert_char(c);
-                            Ok(None)
-                        }
-                        _ => Ok(Some(Event::Key(key))),
+                None => match inserted_char(&key) {
+                    Some(c) => {
+                        self.prompt.insert_char(c);
+                        Ok(None)
                     }
-                }
+                    None => Ok(Some(Event::Key(key))),
+                },
             },
         }
     }

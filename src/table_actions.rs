@@ -10,7 +10,8 @@ use crate::jq::{
 };
 use crate::json::dumps_str;
 use crate::json_table::TableKey;
-use crate::table_panel::TableAction;
+use crate::point::Point;
+use crate::table_panel::{TableAction, TableState};
 
 /// Which part of the current cursor position to remember for the new
 /// prompt, so that e.g. pressing `ESC` after `select_col` returns to the
@@ -29,6 +30,23 @@ pub enum KeepCursor {
     /// (r, c) moves to (c, r). Column 0 holds the row summaries and is not
     /// data, so on screen (x, y) becomes (y + 1, x - 1).
     Transposed,
+}
+
+impl KeepCursor {
+    /// The state to remember for the new prompt, given the current one.
+    pub fn apply(self, state: TableState) -> Option<TableState> {
+        match self {
+            KeepCursor::Nothing => None,
+            KeepCursor::All => Some(state),
+            KeepCursor::Row => Some(state.row_only()),
+            KeepCursor::Col => Some(state.col_only()),
+            KeepCursor::Transposed => Some(TableState {
+                cursor: Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1),
+                content_base: Point::ZERO,
+                ..state
+            }),
+        }
+    }
 }
 
 /// New prompt text for a table action.
@@ -140,6 +158,40 @@ mod tests {
 
     fn rw(action: TableAction, prompt: &str, row: TableKey, col: TableKey) -> String {
         rewrite_prompt(action, prompt, &row, &col).unwrap().prompt
+    }
+
+    #[test]
+    fn keep_cursor() {
+        let state = |cursor, content_base, transposed| TableState {
+            cursor,
+            content_base,
+            transposed,
+        };
+        let (cursor, base) = (Point::new(7, 3), Point::new(5, 20));
+        for transposed in [false, true] {
+            let s = state(cursor, base, transposed);
+            assert_eq!(KeepCursor::Nothing.apply(s), None);
+            assert_eq!(KeepCursor::All.apply(s), Some(s));
+            // The scroll offset is on screen, the cursor is in the data.
+            let (rows, cols) = (base.with_x(0), base.with_y(0));
+            let (row_base, col_base) = if transposed {
+                (cols, rows)
+            } else {
+                (rows, cols)
+            };
+            assert_eq!(
+                KeepCursor::Row.apply(s),
+                Some(state(Point::new(7, 0), row_base, transposed))
+            );
+            assert_eq!(
+                KeepCursor::Col.apply(s),
+                Some(state(Point::new(0, 3), col_base, transposed))
+            );
+            assert_eq!(
+                KeepCursor::Transposed.apply(s),
+                Some(state(Point::new(2, 8), Point::ZERO, transposed))
+            );
+        }
     }
 
     #[test]

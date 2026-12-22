@@ -23,8 +23,8 @@ use tjex::json_table::{IntFormat, Table, TableCell, TableKey, json_to_table};
 use tjex::point::Point;
 use tjex::raw_view::RawDoc;
 use tjex::screen::{A_BOLD, A_NORMAL, Attr, Region, Screen};
-use tjex::table_actions::{KeepCursor, rewrite_prompt};
-use tjex::table_panel::{TableAction, outer_keys_arrow};
+use tjex::table_actions::{rewrite_prompt, rewrites_prompt};
+use tjex::table_panel::{TableState, outer_keys_arrow, table_bindings};
 
 /// Same default as the terminal version's `float_precision`.
 const FLOAT_PRECISION: i32 = 8;
@@ -79,16 +79,21 @@ pub enum Request {
         start: usize,
         count: usize,
     },
-    /// Apply a table action at a cell (screen coordinates) to the prompt.
+    /// Apply a table action, given by its name in the hotkey list, at a cell
+    /// (screen coordinates) to the prompt. The response also has the `state`
+    /// to remember for the new prompt, if any: cursor (`r`, `c`, in data
+    /// coordinates), scroll offset (`y`, `x`) and `transposed`.
     Rewrite {
         action: String,
         prompt: String,
         view: View,
         row: usize,
         col: usize,
+        #[serde(default)]
+        scroll: Scroll,
     },
-    /// The JSON value of a cell (screen coordinates) and the filter that
-    /// selects it.
+    /// The text to copy for a cell (screen coordinates), its type and the
+    /// filter that selects it.
     Cell {
         prompt: String,
         view: View,
@@ -127,6 +132,14 @@ pub enum Request {
     /// Run a function from the hotkey list by name (see
     /// [`editor::Editor::call`]).
     Call { panel: String, name: String },
+}
+
+/// Scroll offset of the table on screen. The unit is up to the page (it uses
+/// pixels): offsets are only kept or reset.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct Scroll {
+    pub y: i32,
+    pub x: i32,
 }
 
 /// Whether two views show the same table (cell widths are applied when
@@ -230,18 +243,35 @@ impl Session {
                 view,
                 row,
                 col,
+                scroll,
             } => {
-                let action = parse_action(&action)?;
-                let (row, col) = self.data_keys(view, row, col)?;
-                let rewrite = rewrite_prompt(action, &prompt, &row, &col).map_err(|e| e.msg)?;
-                let keep = match rewrite.keep_cursor {
-                    KeepCursor::Nothing => "nothing",
-                    KeepCursor::All => "all",
-                    KeepCursor::Row => "row",
-                    KeepCursor::Col => "col",
-                    KeepCursor::Transposed => "transposed",
+                let action = table_bindings()
+                    .find(&action)
+                    .filter(|&a| rewrites_prompt(a))
+                    .ok_or_else(|| format!("unknown action {action:?}"))?;
+                let (row_key, col_key) = self.data_keys(view, row, col)?;
+                let rewrite =
+                    rewrite_prompt(action, &prompt, &row_key, &col_key).map_err(|e| e.msg)?;
+                let (y, x) = if view.transposed {
+                    (col, row)
+                } else {
+                    (row, col)
                 };
-                Ok(json!({ "prompt": rewrite.prompt, "keep": keep }))
+                let state = rewrite.keep_cursor.apply(TableState {
+                    cursor: Point::new(y as i32, x as i32),
+                    content_base: Point::new(scroll.y, scroll.x),
+                    transposed: view.transposed,
+                });
+                let state = state.map(|s| {
+                    json!({
+                        "r": s.cursor.y,
+                        "c": s.cursor.x,
+                        "y": s.content_base.y,
+                        "x": s.content_base.x,
+                        "transposed": s.transposed,
+                    })
+                });
+                Ok(json!({ "prompt": rewrite.prompt, "state": state }))
             }
             Request::Cell {
                 prompt,
@@ -254,7 +284,7 @@ impl Session {
                 let cell = index(index(Some(value), &row), &col);
                 Ok(json!({
                     "path": append_selector(&prompt, &keys_to_selector(&[&row, &col])),
-                    "json": cell.map(pretty),
+                    "text": cell.map(tjex::json::copy_text),
                     "type": cell.map(type_name),
                 }))
             }
@@ -420,24 +450,6 @@ impl Session {
     }
 }
 
-fn parse_action(name: &str) -> Result<TableAction, String> {
-    use TableAction::*;
-    Ok(match name {
-        "enter_cell" => EnterCell,
-        "enter_row" => EnterRow,
-        "expand_row" => ExpandRow,
-        "expand_col" => ExpandCol,
-        "delete_row" => DeleteRow,
-        "delete_col" => DeleteCol,
-        "select_col" => SelectCol,
-        "sort_by_col" => SortByCol,
-        "expand_all_rows" => ExpandAllRows,
-        "expand_all_cols" => ExpandAllCols,
-        "transpose_data" => TransposeData,
-        _ => return Err(format!("unknown action {name:?}")),
-    })
-}
-
 fn index<'a>(v: Option<&'a Value>, key: &TableKey) -> Option<&'a Value> {
     let v = v?;
     match key {
@@ -445,10 +457,6 @@ fn index<'a>(v: Option<&'a Value>, key: &TableKey) -> Option<&'a Value> {
         TableKey::Int(i) => v.get(*i),
         TableKey::Str(s) => v.get(s),
     }
-}
-
-fn pretty(v: &Value) -> String {
-    serde_json::to_string_pretty(v).unwrap_or_default()
 }
 
 fn type_name(v: &Value) -> &'static str {
@@ -579,6 +587,47 @@ mod tests {
         let cell = ok(json!({"op":"cell","prompt":".items","view":view(),"row":1,"col":3}));
         assert_eq!(cell["path"], ".items[1].c");
         assert_eq!(cell["type"], "array");
+        assert_eq!(cell["text"], "[1]");
+    }
+
+    #[test]
+    fn copies_cells_like_the_terminal() {
+        let input = r#"[{"n":18446744073709551615,"s":"a \"b\"","o":{"k":[1.50,null]}}]"#;
+        ok(json!({"op":"load","files":[input]}));
+        ok(json!({"op":"run","filter":"","view":view()}));
+        let text = |col| {
+            ok(json!({"op":"cell","prompt":"","view":view(),"row":0,"col":col}))["text"].clone()
+        };
+        assert_eq!(text(1), "18446744073709551615");
+        assert_eq!(text(2), r#"a "b""#);
+        assert_eq!(text(3), r#"{"k": [1.5, null]}"#);
+    }
+
+    #[test]
+    fn rewrite_state() {
+        ok(json!({"op":"load","files":[r#"[{"a":1,"b":2},{"a":3,"b":4}]"#]}));
+        ok(json!({"op":"run","filter":"","view":view()}));
+        let request = |action: &str, view: &Value, row, col| {
+            json!({"op":"rewrite","action":action,"prompt":"","view":view,"row":row,"col":col,
+                   "scroll":{"y":30,"x":40}})
+        };
+        let state = |r, c, y, x, t| json!({"r":r,"c":c,"y":y,"x":x,"transposed":t});
+        let v = view();
+        let get =
+            |action, view: &Value, row, col| ok(request(action, view, row, col))["state"].clone();
+        assert_eq!(get("enter_cell", &v, 1, 2), Value::Null);
+        assert_eq!(get("delete_col", &v, 1, 2), state(1, 2, 30, 40, false));
+        assert_eq!(get("select_col", &v, 1, 2), state(1, 0, 30, 0, false));
+        assert_eq!(get("sort_by_col", &v, 1, 2), state(0, 2, 0, 40, false));
+        assert_eq!(get("transpose_data", &v, 1, 2), state(1, 2, 0, 0, false));
+        // Transposed on screen: rows and columns of the scroll offset swap.
+        let mut t = view();
+        t["transposed"] = json!(true);
+        assert_eq!(get("select_col", &t, 2, 1), state(1, 0, 0, 40, true));
+        assert_eq!(get("sort_by_col", &t, 2, 1), state(0, 2, 30, 0, true));
+        // Not actions that rewrite the prompt.
+        assert!(err(request("up", &v, 0, 0)).contains("unknown action"));
+        assert!(err(request("nope", &v, 0, 0)).contains("unknown action"));
     }
 
     #[test]
