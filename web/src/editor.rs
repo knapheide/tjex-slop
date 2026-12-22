@@ -4,16 +4,18 @@
 //! `tjex::keys::key_name` gives in the terminal, and that the config file
 //! uses). They are dispatched like `Tjex::handle_key` does: first the active
 //! panel's bindings, then the global ones. The prompt is tjex's own
-//! [`TextEditPanel`], with its emacs bindings, kill ring and undo history.
+//! [`TextEditPanel`], with its emacs bindings, kill ring and undo history,
+//! and the same command history (`↑`/`↓`, `⏎` to add).
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tjex::app::{GlobalAction, default_bindings_info, global_bindings};
 use tjex::bindings::KeyBindings;
+use tjex::command_history::CommandHistory;
 use tjex::keys::reverse_alias;
 use tjex::raw_view::{RawViewAction, raw_view_bindings};
 use tjex::table_panel::{TableAction, table_bindings};
-use tjex::text_panel::{PromptAction, TextEditPanel, prompt_bindings};
+use tjex::text_panel::{PromptAction, PromptEdit, TextEditPanel, prompt_bindings};
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -25,6 +27,7 @@ pub enum Panel {
 
 pub struct Editor {
     prompt: TextEditPanel,
+    command_history: CommandHistory<PromptEdit>,
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
     raw_view_bindings: KeyBindings<RawViewAction>,
@@ -35,6 +38,7 @@ impl Default for Editor {
     fn default() -> Self {
         Editor {
             prompt: TextEditPanel::new(""),
+            command_history: CommandHistory::default(),
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
             raw_view_bindings: raw_view_bindings(),
@@ -123,6 +127,17 @@ impl Editor {
     fn prompt_action(&mut self, action: PromptAction) -> Value {
         match action {
             PromptAction::Copy => return json!({ "copy": self.prompt.content() }),
+            PromptAction::HistoryPrev => {
+                if let Some(edit) = self.command_history.older(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
+                }
+            }
+            PromptAction::HistoryNext => {
+                if let Some(edit) = self.command_history.newer(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
+                }
+            }
+            PromptAction::Submit => self.command_history.push(self.prompt.edit()),
             action => self.prompt.do_action(action),
         }
         json!({})
@@ -239,7 +254,7 @@ mod tests {
         let mut e = Editor::default();
         assert_eq!(e.key(Panel::Table, "KEY_UP", None)["table"], "Up");
         assert_eq!(e.key(Panel::Table, "\n", None)["table"], "EnterCell");
-        assert_eq!(e.key(Panel::Prompt, "\n", None)["global"], "Reload");
+        assert_eq!(e.key(Panel::Prompt, "\n", None)["global"], json!(null));
         assert_eq!(e.key(Panel::Prompt, "M-o", None)["global"], "ToggleActive");
         assert_eq!(e.key(Panel::Prompt, "KEY_F(5)", None)["unhandled"], true);
         assert_eq!(e.key(Panel::RawView, "M->", None)["raw_view"], "LastLine");
@@ -264,6 +279,24 @@ mod tests {
         e.key(Panel::Prompt, "M-_", None);
         e.key(Panel::Prompt, "M-_", None);
         assert_eq!(text(&e), ".a.b | x");
+    }
+
+    #[test]
+    fn command_history_like_tjex() {
+        let mut e = Editor::default();
+        typ(&mut e, ".a");
+        e.key(Panel::Prompt, "\n", None);
+        e.set(".b");
+        e.key(Panel::Prompt, "\n", None);
+        // Up right after submitting skips the identical newest entry.
+        e.key(Panel::Prompt, "KEY_UP", None);
+        assert_eq!(text(&e), ".a");
+        // Each entry has its own undo history: undo stays within ".a".
+        typ(&mut e, ".x");
+        e.key(Panel::Prompt, "\x1f", None);
+        assert_eq!(text(&e), ".a");
+        e.key(Panel::Prompt, "KEY_DOWN", None);
+        assert_eq!(text(&e), ".b");
     }
 
     #[test]

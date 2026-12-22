@@ -240,7 +240,7 @@
         "│ M-<backspace>           delete_prev_word                             │",
         "│ C-<backspace>                                                        │",
         "│ <right> C-f             forward_char                                 │",
-        "└─────────────────────────────────────────────── ESC: close · 1-12/29 ─┘",
+        "└─────────────────────────────────────────────── ESC: close · 1-12/32 ─┘",
         "> .[0]?                                                                 ",
         "                                                                   1-4/4"
       ]
@@ -254,19 +254,19 @@
       "timeout": 1,
       "content": [
         "┌─ Hotkeys ────────────────────────────────────────────────────────────┐",
-        "│ <home> C-a              home                                         │",
-        "│ C-y                     yank                                         │",
-        "│ M-y                     rotate                                       │",
+        "│ <up>                    history_prev      Previous command in histo… │",
+        "│ <down>                  history_next      Next command in history    │",
+        "│ RET                     submit            Add command to history     │",
         "│                                                                      │",
         "│ Global                                                               │",
         "│ C-q                     quit                                         │",
         "│ M-o C-o                 toggle_active     Toggle active panel betwe… │",
         "│ ESC                     undo                                         │",
         "│ M-RET                   add_to_history    Append tjex call with cur… │",
-        "│ RET C-g                 reload            Re-run the current filter. │",
+        "│ C-g                     reload            Re-run the current filter. │",
         "│ TAB                     toggle_raw_view   Toggle the raw view: the … │",
         "│ <f1> M-?                help              Show the hotkeys that are… │",
-        "└────────────────────────────────────────────── ESC: close · 18-29/29 ─┘",
+        "└────────────────────────────────────────────── ESC: close · 21-32/32 ─┘",
         "> .[0]?                                                                 ",
         "                                                                   1-4/4"
       ]
