@@ -439,6 +439,7 @@ pub enum RawViewAction {
     CopyContent,
     SearchForward,
     SearchBackward,
+    Recenter,
 }
 
 pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
@@ -457,6 +458,15 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
     b.add(&["M->"], "last_line", Some("Jump to last line"), LastLine);
     b.add(&["KEY_NPAGE"], "next_page", None, NextPage);
     b.add(&["KEY_PPAGE"], "prev_page", None, PrevPage);
+    b.add(
+        &["C-l"],
+        "recenter",
+        Some(
+            "Scroll so that the cursor line is in the middle of the screen.\n\
+             Repeat to move it to the top, then to the bottom.\n",
+        ),
+        Recenter,
+    );
     b.add(
         &["KEY_HOME", "C-a"],
         "first_col",
@@ -520,6 +530,8 @@ pub struct RawViewPanel {
     /// Current search match: (line, character) and length.
     search_match: Option<(Point, usize)>,
     region: Region,
+    /// Position of the next `recenter` in its center / top / bottom cycle.
+    recenter_step: u8,
 }
 
 impl Default for RawViewPanel {
@@ -532,6 +544,7 @@ impl Default for RawViewPanel {
             search_background: DEFAULT_SEARCH_BACKGROUND,
             search_match: None,
             region: Region::default(),
+            recenter_step: Default::default(),
         }
     }
 }
@@ -662,12 +675,34 @@ impl RawViewPanel {
         }
     }
 
+    /// Start the `recenter` cycle over.
+    pub fn reset_recenter(&mut self) {
+        self.recenter_step = 0;
+    }
+
+    /// Scroll so that the cursor line is in the middle, at the top or at the
+    /// bottom of the screen, depending on `recenter_step`. The view still
+    /// doesn't scroll past the end of the document (see [`Self::clamp`]).
+    fn recenter(&mut self) {
+        let height = self.region.height().max(1);
+        self.offset.y = match self.recenter_step {
+            0 => self.cursor - height / 2,
+            1 => self.cursor,
+            _ => self.cursor - height + 1,
+        };
+        self.recenter_step = (self.recenter_step + 1) % 3;
+    }
+
     /// Perform a scrolling action. Returns `false` if `action` is not
     /// handled by the panel itself.
     pub fn do_action(&mut self, action: RawViewAction) -> bool {
         use RawViewAction::*;
         let page = self.region.height().max(1);
+        if action != Recenter {
+            self.recenter_step = 0;
+        }
         match action {
+            Recenter => self.recenter(),
             Up => self.cursor -= 1,
             Down => self.cursor += 1,
             Left => self.offset.x -= HORIZONTAL_STEP,
@@ -882,6 +917,50 @@ mod tests {
         // The start of a match wider than the screen stays visible.
         p.show_match(Some((Point::new(0, 100), 50)));
         assert_eq!(p.offset.x, 100);
+    }
+
+    #[test]
+    fn recenter_cycles_center_top_bottom() {
+        let mut p = RawViewPanel::default();
+        p.resize(Region::new(Point::ZERO, Point::new(5, 20)));
+        let json = format!("[{}]", vec!["1"; 30].join(","));
+        p.update(Arc::new(doc(&json)), RawViewState::default());
+        for _ in 0..15 {
+            p.do_action(RawViewAction::Down);
+        }
+        for offset in [13, 15, 11, 13] {
+            p.do_action(RawViewAction::Recenter);
+            assert_eq!((p.cursor, p.offset.y), (15, offset));
+        }
+        // Any other action starts the cycle over.
+        p.do_action(RawViewAction::Recenter);
+        p.do_action(RawViewAction::Left);
+        p.do_action(RawViewAction::Recenter);
+        assert_eq!(p.offset.y, 13);
+        p.do_action(RawViewAction::Recenter);
+        p.reset_recenter();
+        p.do_action(RawViewAction::Recenter);
+        assert_eq!(p.offset.y, 13);
+    }
+
+    #[test]
+    fn recenter_stays_in_range() {
+        let mut p = RawViewPanel::default();
+        p.resize(Region::new(Point::ZERO, Point::new(5, 20)));
+        let json = format!("[{}]", vec!["1"; 30].join(","));
+        p.update(Arc::new(doc(&json)), RawViewState::default());
+        p.do_action(RawViewAction::Down);
+        for offset in [0, 1, 0] {
+            p.do_action(RawViewAction::Recenter);
+            assert_eq!((p.cursor, p.offset.y), (1, offset));
+        }
+        // 32 lines: the view can't scroll past the last one.
+        p.do_action(RawViewAction::LastLine);
+        p.do_action(RawViewAction::Up);
+        for offset in [27, 27, 26] {
+            p.do_action(RawViewAction::Recenter);
+            assert_eq!((p.cursor, p.offset.y), (30, offset));
+        }
     }
 
     #[test]

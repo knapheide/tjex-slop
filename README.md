@@ -2,6 +2,10 @@
 
 Navigate through complex json files by interactively building up a [jq](https://jqlang.org) filter.
 
+**[▶ Try it in your browser with example data][try]**: nothing to install, and the data stays in the page (see [web/](web/README.md)).
+
+[try]: https://knapheide.github.io/tjex-slop/#s=fZTdbqMwEIVfBc01IEOBJL5rVamVNv2R2lWlraOVC9OUjWOztunPRjxHH2hfbGWn3RCa5C5imDnfnDNkBc9AkxAkXyJQMHzZCIx_GSUhhMdaWNRAIYYQjGh1A_SRC4O-hAbo_Wp3p8VXCxRWDJSuUBsG9J7JYMWgrhjQhJAkZFC2xqolagaUwXHFGYQMGsFLrPyjlKRFlCQRSdcV7putbjFkYJXlggGdFHEaMqgtLj9lAidkFq0fcn55Fp18jnCw_umJ5sYET7Wcoy_8tm-Oy01qZW1_Nrou3ZtZnDstPl_PhgfX5zsqpTSDmftVe-UVA4GSAS1IyODFNZOuC4c815fT6Or4W5SRgmwzXfFF0HCJIsjI3_eP6gfYkCsdbWEpvtjHsoHZRXM2_R7dRWk-QLlTqgrmosVDDON40jenJy9bIbqZV-tFng4jP9O8xL2h5_3Q12e3ST1L4yI_FPvJ9Da6GEfZYLFzfA0elLDBxbi3Wupd2lqOxP4YNhYv0eq69E1_alnutjtzcxzveIfXN9fRdZIOgG64rBreoA7-1z6Y8q9I4y0i7o6xfsYtlN3WHw2tn9ayNXutnxz43ookLrycKVUrLQMakTg5FMXN9DTKhhd2qvkL6sCIusIwMOrRRqVQpn9w2dCAJI-zLQcqP2RPFDnpvhqRDY244HrONdp9XiRb_z3O3Z4XpL-2g5DKrtcruSxRCKyCh7dgI9gxOQuZ9NfE17T42ihtB6pH5JZMKCGUkB9e_xm1qZXby0f5hOXCtEu30zjLilGWkdHRiEzyPCmSvOugm3X_AA
+
 ![demo gif](demo/demo.gif)
 
 ## Usage
@@ -46,6 +50,11 @@ or, from a local checkout:
 ```shell
 cargo install --path .
 ```
+
+### In the browser
+
+`web/` builds a single self-contained HTML file that runs tjex (with jaq instead of jq) entirely in the browser, via WebAssembly.
+Try it at <https://knapheide.github.io/tjex-slop/>, or see [web/README.md](web/README.md).
 
 ### With nix
 
@@ -133,6 +142,8 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `M->` | last_row | Jump to last row |
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
+| `C-l` | recenter | Scroll so that the selected row is in the middle of the screen. Repeat to move it to the top, then to the bottom.  |
+| `M-l` | recenter_horizontal | Scroll so that the selected column is in the middle of the screen. Repeat to move it to the left edge, then to the right edge.  |
 | `KEY_END` <br> `C-e` | last_col | Jump to last column |
 | `KEY_HOME` <br> `C-a` | first_col | Jump to first column |
 | `l` | full_width | Toggle: rendering all cells with their full width vs. max_cell_width |
@@ -169,6 +180,7 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `M->` | last_line | Jump to last line |
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
+| `C-l` | recenter | Scroll so that the cursor line is in the middle of the screen. Repeat to move it to the top, then to the bottom.  |
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
 | `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |

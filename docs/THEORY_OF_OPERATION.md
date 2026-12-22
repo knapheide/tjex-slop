@@ -29,6 +29,7 @@ This has three consequences that shape the whole design:
 | `jq.rs` | Background jq execution and cancellation; helpers that build jq selector syntax. |
 | `json_table.rs` | Converting a JSON value into a `Table`; column key ordering; per-column number/string formatting. |
 | `json.rs` | Number classification (`Num`), scientific notation, hexadecimal conversion (`Hex`), Python-compatible `dumps`. |
+| `table_actions.rs` | `rewrite_prompt`: turning a table action at a cell into a new prompt (shared with the web frontend). |
 | `table_panel.rs` | Scrollable table view: cursor, scrolling, column widths, integer display format, transposing, table key bindings. |
 | `raw_view.rs` | The raw view: `RawDoc` (pretty-printed, highlighted lines of a JSON value, generated on demand) and its scrollable `RawViewPanel` with a line cursor. |
 | `search.rs` | Emacs-style incremental search (`ISearch`, `Matcher`) over any panel that implements `Searchable` (table and raw view), and the search key bindings. |
@@ -42,6 +43,9 @@ This has three consequences that shape the whole design:
 | `config.rs` | `config.toml` loading, generating the commented example config, clipboard copy, README hotkey tables. |
 | `tempfiles.rs`, `log.rs`, `error.rs`, `point.rs` | Small utilities. |
 | `../jq/tjex.jq` | The tjex builtins (`expand`, `expand_all`, `delkey`, `transp`, `is_iterable`) as a jq module, embedded into the binary. |
+| `web/` | A separate crate: the core and jaq compiled to WebAssembly, and a self-contained HTML page (§15). |
+
+The terminal application (`main.rs`, `keys::key_name`, `tempfiles.rs`, and the `clap`, `crossterm` and `tempfile` dependencies) is behind the default `cli` feature, so the rest of the library also builds for WebAssembly.
 
 ## 3. Startup (`main.rs`)
 
@@ -218,10 +222,10 @@ The cursor is drawn last with `A_REVERSE`, replacing the whole style, so it look
 Styles are combined with `|`: flags are merged, and a color on the right replaces one on the left.
 `TerminalUi::write_attr` in `main.rs` emits the background with crossterm's `SetBackgroundColor`.
 
-## 7. Turning table actions into jq (`app.rs`, `jq.rs`)
+## 7. Turning table actions into jq (`table_actions.rs`, `app.rs`, `jq.rs`)
 
 Table actions that don't change data (cursor movement, width changes, integer display format, transposing, highlighting) are handled locally by `TablePanel::do_action`.
-All others are handled in `Tjex::do_table` by rewriting the prompt:
+All others are handled in `Tjex::do_table` by rewriting the prompt, using `table_actions::rewrite_prompt` (which the web frontend uses too):
 
 | Action | Prompt change |
 | --- | --- |
@@ -306,6 +310,8 @@ Matching ignores case unless the search string has an uppercase letter.
 Any other key ends the search and is handled as usual, so e.g. `KEY_DOWN` moves on from the match right away.
 New jq output ends the search too, since the panels' content (and so the match) changes.
 The search prompt is drawn over the status line; the raw view's position indicator is left out while it would cover it.
+Keys during a search also start the recenter cycles (`C-l`) over, since a search jump moves the cursor.
+The web frontend doesn't have search yet: its hotkey list leaves `search_forward` and `search_backward` out (`TERMINAL_ONLY`).
 
 ## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
 
@@ -389,3 +395,12 @@ CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and `ca
 * A filter must produce exactly one JSON value; streams are an error.
 * Input is fully buffered to disk and re-read by jq on every change, so very large inputs make each keystroke cost a full jq run (mitigated, not eliminated, by cancellation).
 * `sort_by_col` only works on arrays; `expand`/`delete` need a concrete key and refuse the `Undefined` row/column.
+
+## 15. The web frontend (`web/`)
+
+`web/` builds one self-contained HTML file in which the tjex core and jaq run as WebAssembly in a Web Worker.
+Instead of a `Ui`, it uses the library pieces below the application: jaq replaces the jq process (with the builtins module prepended, as `Prelude::Inline` does), `json_to_table` builds the table, `JsonCellFormatter::draw` renders each cell into a one-line `Screen` that is sent to the page as styled text, `RawDoc` gives the raw view's lines on demand, and `rewrite_prompt` turns table actions into filters.
+Key presses are named as `keys::key_name` would name them and dispatched through the default `KeyBindings` to a `TextEditPanel`, so the prompt edits and undoes exactly as in the terminal.
+The rest of the page (cursor and scroll memory per filter, the virtualized grid and raw view) is JavaScript.
+Cancellation works by terminating and restarting the worker.
+See [web/README.md](../web/README.md).

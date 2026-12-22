@@ -1,0 +1,1311 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tjex</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #101214; --fg: #d8dadd; --dim: #8b929b; --side: #16191d; --line: #262a30; --line2: #323842;
+  --accent: #8fb4ff; --cross: #303030;
+  --c1: #ff7b86; --c2: #9ece6a; --c3: #d7b56d; --c4: #7dcfff; --c5: #c49bf2;
+  --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 14px/20px var(--mono); font-variant-ligatures: none; display: flex; overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+
+/* The terminal: table, status details, prompt, status line. */
+#term { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; padding: 12px 16px; }
+#main { flex: 1 1 auto; min-height: 0; position: relative; display: flex; }
+#grid { flex: 1 1 auto; min-width: 0; overflow: auto; outline: none; position: relative; }
+#raw { position: absolute; inset: 0; background: var(--bg); overflow: hidden; outline: none; }
+#raw[hidden] { display: none; }
+.rline { height: 20px; white-space: pre; }
+/* The stage is sized from JavaScript; clip it, so that only the table's own
+   size decides about scroll bars (a stage a fraction of a pixel too big, e.g.
+   while zooming, would otherwise toggle them back and forth). */
+#inner { position: relative; overflow: clip; min-width: 100%; min-height: 100%; }
+#stage { position: sticky; top: 0; left: 0; overflow: hidden; }
+.cell { position: absolute; white-space: pre; overflow: hidden; height: 20px; }
+.band { position: absolute; background: var(--cross); }
+.cur { background: var(--fg); color: var(--bg); }
+.cur .f1 { background: var(--c1); } .cur .f2 { background: var(--c2); } .cur .f3 { background: var(--c3); }
+.cur .f4 { background: var(--c4); } .cur .f5 { background: var(--c5); }
+.cur span { color: var(--bg) !important; opacity: 1 !important; }
+.f1 { color: var(--c1); } .f2 { color: var(--c2); } .f3 { color: var(--c3); } .f4 { color: var(--c4); } .f5 { color: var(--c5); }
+.a1 { font-weight: 700; } .a2 { opacity: .55; } .a4 { text-decoration: underline; }
+#detail { white-space: pre-wrap; opacity: .6; max-height: 40vh; overflow: auto; }
+#detail:empty { display: none; }
+#promptline { display: flex; height: 20px; cursor: text; position: relative; white-space: pre; }
+#ptext { flex: 1 1 auto; min-width: 0; white-space: pre; overflow: hidden; }
+#prompt.focus #pcur { background: var(--fg); color: var(--bg); }
+#pin { position: absolute; left: 0; top: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; resize: none; overflow: hidden; }
+#statusline { display: flex; height: 20px; }
+#status { flex: 1 1 auto; min-width: 0; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+#pos { flex: none; white-space: pre; opacity: .55; }
+
+/* The sidebar: input and hotkeys. */
+#side { flex: none; width: var(--side-w, 340px); position: relative; background: var(--side); border-left: 1px solid var(--line); display: flex; font-size: 13px; line-height: 18px; }
+#side.folded { width: 32px; }
+#side.folded #sidebody, #side.folded #resize { display: none; }
+#resize { position: absolute; left: -4px; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 2; touch-action: none; }
+#resize:hover, #resize.drag, #resize:focus-visible { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); outline: none; }
+body.resizing { cursor: col-resize; user-select: none; }
+#fold { flex: none; width: 31px; border: none; border-right: 1px solid var(--line); background: none; color: var(--dim); cursor: pointer; padding: 10px 0; display: flex; justify-content: center; align-items: flex-start; }
+#fold:hover { color: var(--fg); }
+#fold svg { transition: transform .15s; }
+#side.folded #fold svg { transform: rotate(180deg); }
+#sidebody { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 12px 16px 24px; }
+h2 { margin: 18px 0 8px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+h2:first-child { margin-top: 0; }
+h3 { margin: 14px 0 4px; font-size: 13px; font-weight: 600; }
+.btn { height: 32px; padding: 0 12px; border-radius: 4px; border: 1px solid var(--line2); background: var(--bg); cursor: pointer; }
+.btn:hover { border-color: #4a5260; }
+.btn:disabled { opacity: .45; cursor: default; border-color: var(--line2); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#grid:focus-visible, #raw:focus-visible { outline: none; }
+.row { display: flex; gap: 8px; margin: 10px 0; flex-wrap: wrap; }
+.note { color: var(--dim); margin: 8px 0 0; }
+#inputname { font-weight: 600; word-break: break-all; }
+label.check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+table.keys { border-collapse: collapse; width: 100%; }
+table.keys td { padding: 3px 0; vertical-align: top; overflow-wrap: anywhere; }
+table.keys th { text-align: left; padding: 0; }
+table.keys td:first-child { width: 1%; padding-right: 12px; }
+.keylist { display: flex; flex-wrap: wrap; width: max-content; max-width: 120px; }
+kbd { font: 12px var(--mono); font-variant-ligatures: none; padding: 0 4px; border: 1px solid var(--line2); border-radius: 3px; background: var(--bg); white-space: pre; display: inline-block; margin: 0 2px 2px 0; }
+.desc { color: var(--dim); }
+tr.run { cursor: pointer; }
+tr.run:hover td { background: #1d2126; }
+button.fn { border: 0; padding: 0; background: none; cursor: pointer; text-align: left; overflow-wrap: anywhere; }
+tr.run:hover button.fn { color: var(--accent); text-decoration: underline; }
+
+#drop { position: fixed; inset: 0; background: rgba(16,18,20,.88); border: 3px dashed var(--accent); display: none; align-items: center; justify-content: center; font-size: 18px; z-index: 10; }
+dialog { background: var(--side); color: var(--fg); border: 1px solid var(--line2); border-radius: 6px; padding: 16px; width: min(720px, 92vw); }
+dialog::backdrop { background: rgba(0,0,0,.6); }
+dialog textarea { width: 100%; height: 300px; background: var(--bg); color: var(--fg); border: 1px solid var(--line2); border-radius: 4px; font: 13px var(--mono); padding: 8px; }
+</style>
+</head>
+<body>
+<main id="term">
+  <div id="main">
+    <div id="grid" tabindex="0" role="grid" aria-label="Table"><div id="inner"><div id="stage"></div></div></div>
+    <div id="raw" tabindex="0" role="document" aria-label="Raw output" hidden><div id="rawlines"></div></div>
+  </div>
+  <div id="detail" aria-live="polite"></div>
+  <div id="promptline">
+    <span aria-hidden="true">&gt; </span>
+    <div id="prompt" style="flex:1 1 auto;min-width:0;display:flex">
+      <textarea id="pin" aria-label="jq filter" autocomplete="off" autocapitalize="off" spellcheck="false" rows="1"></textarea>
+      <div id="ptext" aria-hidden="true"><span id="ppre"></span><span id="pcur"></span><span id="ppost"></span></div>
+    </div>
+  </div>
+  <div id="statusline"><div id="status" role="status"></div><div id="pos"></div></div>
+</main>
+
+<aside id="side" aria-label="Sidebar">
+  <div id="resize" role="separator" aria-orientation="vertical" aria-label="Resize sidebar" tabindex="0" title="Drag to resize"></div>
+  <button id="fold" aria-expanded="true" aria-controls="sidebody" title="Hide sidebar">
+    <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M5 2l5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+  </button>
+  <div id="sidebody">
+    <h2>Input</h2>
+    <div id="inputname">…</div>
+    <div id="inputinfo" class="desc"></div>
+    <div class="row">
+      <button class="btn" id="open">Open files…</button>
+      <button class="btn" id="paste">Paste JSON…</button>
+    </div>
+    <label class="check"><input type="checkbox" id="slurp"> Slurp: read all values into one array</label>
+
+    <h2>Output</h2>
+    <div class="row">
+      <button class="btn" id="save" disabled>Save output…</button>
+      <button class="btn" id="share" title="Copy a link that opens this page with the current input and filter">Share link</button>
+    </div>
+    <input type="file" id="file" multiple accept=".json,.jsonl,.ndjson,application/json,text/plain" hidden>
+
+    <h2>Hotkeys</h2>
+    <div id="hotkeys"></div>
+    <p class="note">The browser keeps <kbd>Shift+Tab</kbd>, <kbd>C-v</kbd>, <kbd>C-c</kbd>, <kbd>C-x</kbd> and Cmd shortcuts; some browsers never pass <kbd>C-n</kbd>, <kbd>C-t</kbd>, <kbd>C-w</kbd> to a page. Filters run with jaq.</p>
+  </div>
+</aside>
+
+<div id="drop">Drop JSON files to explore them</div>
+<dialog id="pastedlg">
+  <form method="dialog" style="display:flex;flex-direction:column;gap:12px">
+    <label for="pastetext">Paste JSON (one or more values)</label>
+    <textarea id="pastetext" spellcheck="false"></textarea>
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button class="btn" value="cancel">Cancel</button>
+      <button class="btn" value="ok">Explore</button>
+    </div>
+  </form>
+</dialog>
+
+<script id="sample" type="application/json">
+{"orders":[
+ {"id":1001,"customer":"Ada","placed":"2026-11-02","paid":true,"total":96.2,"items":[
+   {"sku":"HNG-B-02","name":"Brass hinge","qty":12,"unit_price":4.5,"tags":["brass","door"],"dims":{"len":60,"w":40}},
+   {"sku":"PNL-OAK-4060","name":"Oak panel 40×60","qty":1,"unit_price":27,"tags":["oak"],"dims":{"len":600,"w":400}},
+   {"sku":"GLU-W-250","name":"Wood glue","qty":1,"unit_price":8.95,"tags":[],"dims":null}]},
+ {"id":1002,"customer":"Grace","placed":"2026-11-05","paid":false,"total":42.65,"items":[
+   {"sku":"BLT-M8-40","name":"Hex bolt M8","qty":200,"unit_price":0.12,"tags":["metric","zinc"],"dims":{"len":40,"d":8}},
+   {"sku":"SP-P120","name":"Sandpaper P120","qty":25,"unit_price":0.8,"tags":["abrasive"],"dims":null}]},
+ {"id":1003,"customer":"Linus","placed":"2026-11-09","paid":true,"total":61.6,"discount":-0.1,"items":[
+   {"sku":"SLD-450","name":"Drawer slide, soft-close","qty":4,"unit_price":15.4,"tags":["drawer"],"dims":{"len":450}}]},
+ {"id":1004,"customer":"Margaret","placed":"2026-11-12","paid":null,"total":0,"items":[],"note":"cancelled by customer"}
+],
+"meta":{"exported":"2026-11-30T09:00:00Z","version":3,"checksum":18446744073709551615}}
+</script>
+
+<script>
+"use strict";
+// The tjex core and jaq, as a gzip-compressed WebAssembly module (filled in by build.mjs).
+const WASM_GZ_BASE64 = "__TJEX_WASM_GZ_BASE64__";
+
+// ---------------------------------------------------------------- wasm
+
+/** Calls the module's one function: a JSON request in, a JSON response out. */
+function callWasm(ex, req) {
+  const bytes = new TextEncoder().encode(JSON.stringify(req));
+  const ptr = ex.tjex_alloc(bytes.length);
+  new Uint8Array(ex.memory.buffer, ptr, bytes.length).set(bytes);
+  const out = ex.tjex_call(ptr, bytes.length);
+  return JSON.parse(new TextDecoder().decode(new Uint8Array(ex.memory.buffer, out, ex.tjex_output_len())));
+}
+
+/** Runs in a Web Worker: owns the data, answers one request at a time. */
+function workerMain(callWasm) {
+  let ex;
+  self.onmessage = async (e) => {
+    ex = (await WebAssembly.instantiate(e.data.module, {})).exports;
+    self.onmessage = (e) => {
+      const { id, req } = e.data;
+      try { self.postMessage({ id, res: callWasm(ex, req) }); }
+      catch (err) { self.postMessage({ id, res: { error: "jaq crashed: " + err }, crashed: true }); }
+    };
+  };
+}
+
+/** The data side (jaq, tables) in a worker that can be killed to cancel a filter. */
+class Engine {
+  constructor(module) {
+    this.module = module;
+    this.url = URL.createObjectURL(new Blob([`(${workerMain})(${callWasm})`], { type: "text/javascript" }));
+    this.nextId = 1;
+    this.pending = new Map();
+    this.files = null;
+    this.spawn();
+  }
+  spawn() {
+    this.worker = new Worker(this.url);
+    this.worker.onmessage = (e) => {
+      const { id, res, crashed } = e.data;
+      const p = this.pending.get(id);
+      this.pending.delete(id);
+      if (crashed) this.restart();
+      if (p) p.resolve(res);
+    };
+    this.worker.postMessage({ module: this.module });
+    this.generation = (this.generation || 0) + 1;
+  }
+  /** Kill the worker (e.g. stuck in an endless filter) and start a fresh one. */
+  restart(reload = true) {
+    this.worker.terminate();
+    for (const p of this.pending.values()) p.resolve({ error: "cancelled", cancelled: true });
+    this.pending.clear();
+    this.spawn();
+    if (reload && this.files) this.post({ op: "load", files: this.files, slurp: this.slurp });
+  }
+  post(req) {
+    const id = this.nextId++;
+    return new Promise((resolve) => {
+      this.pending.set(id, { resolve });
+      this.worker.postMessage({ id, req });
+    });
+  }
+  /** Set the input. `fresh` first kills whatever is still running. */
+  load(files, slurp, fresh) {
+    this.files = files; this.slurp = slurp;
+    if (fresh) this.restart(false);
+    return this.post({ op: "load", files, slurp });
+  }
+}
+
+/**
+ * tjex's prompt editor and key bindings, in a wasm instance on the page
+ * itself: every key press is answered at once, and the editor survives
+ * restarts of the worker.
+ */
+class Editor {
+  static async create(module) {
+    const ed = new Editor();
+    ed.ex = (await WebAssembly.instantiate(module, {})).exports;
+    return ed;
+  }
+  call(req) {
+    const res = callWasm(this.ex, req);
+    if (res.error) throw new Error(res.error);
+    return res.ok;
+  }
+}
+
+async function loadModule() {
+  const bin = Uint8Array.from(atob(WASM_GZ_BASE64), (c) => c.charCodeAt(0));
+  const stream = new Blob([bin]).stream().pipeThrough(new DecompressionStream("gzip"));
+  return WebAssembly.compile(await new Response(stream).arrayBuffer());
+}
+
+// ---------------------------------------------------------------- state
+
+const $ = (id) => document.getElementById(id);
+const S = {
+  module: null, engine: null,
+  editor: null, prompt: null,  // tjex's prompt editor (wasm) and its last state
+  current: null,               // filter whose table is shown
+  intFormat: "decimal", transposed: false, cross: false, fullWidth: false, width: 50,
+  table: null,                 // layout from the core
+  gen: 0,                      // bumps with every new table
+  rows: new Map(),             // row index -> rendered row
+  requested: new Set(),        // row chunks being fetched
+  cursor: { r: 0, c: 0 },      // on screen
+  memory: new Map(),           // filter -> {r, c, transposed} in data coordinates (like table_cursor_history)
+  running: null, queued: null, lastRunOk: false,
+  panel: "prompt",             // the panel that had the focus last: prompt, table or raw_view
+  // The raw view of the latest output (like RawViewPanel): its filter, number
+  // of lines, scroll offset (lines, characters) and the lines fetched so far.
+  raw: { filter: null, len: 0, y: 0, x: 0, cursor: 0, lines: new Map(), requested: new Set(), gen: 0 },
+  rawActive: false, rawAfterRun: false, lastRunDoc: false,
+  rawOffsets: new Map(),       // filter -> {y, x} (like raw_view_history)
+  notice: null,                // shown instead of the next successful filter's message (e.g. a broken shared link)
+};
+const view = () => ({ int_format: S.intFormat, transposed: S.transposed, max_cell_width: S.fullWidth ? null : S.width });
+const toData = (p, t = S.transposed) => (t ? { r: p.c, c: p.r } : { r: p.r, c: p.c });
+
+const RH = 20; // one terminal line
+let CW = 8.4;  // one terminal column
+function measure() {
+  const probe = document.createElement("span");
+  probe.style.cssText = "position:absolute;visibility:hidden;white-space:pre;font:14px var(--mono)";
+  probe.textContent = "0".repeat(200);
+  document.body.appendChild(probe);
+  CW = probe.getBoundingClientRect().width / 200;
+  probe.remove();
+}
+
+// ---------------------------------------------------------------- status line
+
+/** Like Tjex::set_status: the first line in the status line, the rest above the prompt. */
+function setStatus(msg) {
+  const [first, ...rest] = msg.split("\n");
+  $("status").textContent = first;
+  $("detail").textContent = rest.join("\n");
+}
+
+// ---------------------------------------------------------------- running filters
+
+/** Run the prompt's filter, coalescing: only the newest filter is run next. */
+function schedule(force) {
+  const filter = S.prompt.text;
+  if (!force && filter === S.current && S.raw.filter === S.current && !S.running) {
+    // Back to the filter whose table is shown (e.g. after deleting what was
+    // typed): no need to run it again, but drop the other filter's error.
+    S.queued = null;
+    S.lastRunOk = true;
+    S.lastRunDoc = true;
+    setStatus("");
+    return;
+  }
+  S.queued = { filter };
+  if (S.running) {
+    // A filter that is still running after a while is probably slow or endless: kill it.
+    if (performance.now() - S.running.start > 300) S.engine.restart();
+    return;
+  }
+  pump();
+}
+
+async function pump() {
+  if (!S.queued) return;
+  const { filter } = S.queued;
+  S.queued = null;
+  // A restarted engine has lost the shown table: rebuild it first, so the
+  // table keeps working even if the new filter fails.
+  if (S.current !== null && S.tableEngine !== undefined && S.tableEngine !== S.engine.generation) {
+    const current = S.current;
+    S.engine.post({ op: "run", filter: current, view: view() }).then((r) => { if (r.ok && r.ok.doc !== undefined) newDoc(current, r.ok.doc); });
+    S.tableEngine = S.engine.generation;
+  }
+  // Like tjex, remember the shown table's state before looking one up:
+  // re-running the shown filter (C-g) keeps its orientation and cursor.
+  const remember = () => { if (S.current !== null) S.memory.set(S.current, { ...toData(S.cursor), transposed: S.transposed }); };
+  remember();
+  const mem = S.memory.get(filter);
+  const v = { ...view(), transposed: mem ? mem.transposed : false };
+  S.running = { start: performance.now() };
+  // Like tjex: "..." while jq runs, keeping the previous error text.
+  const timer = setTimeout(() => ($("status").textContent = "..."), 100);
+  const res = await S.engine.post({ op: "run", filter, view: v });
+  clearTimeout(timer);
+  S.running = null;
+  if (S.queued) { pump(); return; } // outdated already
+  if (res.cancelled) return;
+  const toTable = S.toTableAfterRun, toRaw = S.rawAfterRun;
+  S.toTableAfterRun = S.rawAfterRun = false;
+  S.lastRunOk = !!(res.ok && res.ok.table);
+  S.lastRunDoc = !!(res.ok && res.ok.doc !== undefined);
+  if (res.error) { setStatus(res.error); return; }
+  setStatus(S.notice ?? res.ok.message);
+  S.notice = null;
+  newDoc(filter, res.ok.doc);
+  if (toRaw) showRaw(false);
+  if (!res.ok.table) { if (toTable) toMain(); return; }
+  // A new table: remember where we were, restore where we were for the new filter.
+  // (Again, in case the cursor moved or the table was transposed meanwhile.)
+  remember();
+  const m = S.memory.get(filter);
+  S.current = filter;
+  S.tableEngine = S.engine.generation;
+  S.transposed = m ? m.transposed : false;
+  S.cursor = m ? (S.transposed ? { r: m.c, c: m.r } : { r: m.r, c: m.c }) : { r: 0, c: 0 };
+  if (S.transposed !== v.transposed) await relayout(); // the result was laid out for the old orientation
+  else { setTable(res.ok.table); scrollToCursor(); }
+  if (toTable) toMain();
+}
+
+function setTable(t) {
+  S.table = t;
+  S.gen++;
+  S.rows.clear();
+  S.requested.clear();
+  clampCursor();
+  layoutGrid();
+}
+
+/** Re-layout the current table for a changed view (transpose, hex, widths). */
+async function relayout() {
+  if (S.current === null) return;
+  const res = await S.engine.post({ op: "layout", view: view() });
+  if (res.ok) setTable(res.ok);
+  scrollToCursor();
+}
+
+// ---------------------------------------------------------------- the table
+
+// Like TablePanel: the row headers, one blank column, then each column
+// followed by one blank column. All positions are in terminal columns.
+let colX = [0], headerW = 1;
+function layoutGrid() {
+  const t = S.table;
+  headerW = t.widths[0];
+  colX = [headerW + 1];
+  for (let j = 0; j < t.cols; j++) colX.push(colX[j] + t.widths[j + 1] + 1);
+  $("inner").style.cssText = `width:${colX[t.cols] * CW}px;height:${RH * (t.rows + 1)}px`;
+  sizeStage();
+  draw();
+}
+
+function sizeStage() {
+  const g = $("grid"), st = $("stage");
+  st.style.width = g.clientWidth + "px";
+  st.style.height = g.clientHeight + "px";
+}
+
+function spans(el, sp) {
+  for (const [text, style] of sp) {
+    const s = document.createElement("span");
+    s.textContent = text;
+    let cls = style >> 4 ? "f" + (style >> 4) : "";
+    for (const bit of [1, 2, 4]) if (style & bit) cls += " a" + bit;
+    if (cls) s.className = cls.trim();
+    el.appendChild(s);
+  }
+}
+
+function el(cls, x, y, w, h) {
+  const d = document.createElement("div");
+  d.className = cls;
+  d.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px`;
+  return d;
+}
+
+let drawQueued = false;
+function draw() {
+  if (drawQueued) return;
+  drawQueued = true;
+  requestAnimationFrame(() => { drawQueued = false; drawNow(); });
+}
+
+function drawNow() {
+  const t = S.table;
+  if (!t) return;
+  const g = $("grid");
+  const sx = g.scrollLeft, sy = g.scrollTop, W = g.clientWidth, H = g.clientHeight;
+  const active = document.activeElement === g;
+  const r0 = Math.floor(sy / RH), r1 = Math.min(t.rows, Math.ceil((sy + H) / RH));
+  const left = (j) => colX[j] * CW - sx;
+  let c0 = 0;
+  while (c0 < t.cols && left(c0 + 1) <= (headerW + 1) * CW) c0++;
+  let c1 = c0;
+  while (c1 < t.cols && left(c1) < W) c1++;
+  fetchRows(r0, r1);
+
+  const frag = document.createDocumentFragment();
+  const cur = S.cursor;
+  // Highlighted row and column (h), behind everything else.
+  if (active && S.cross && t.cols) {
+    frag.appendChild(el("band", 0, RH * (cur.r + 1) - sy, (colX[t.cols] - 1) * CW - sx, RH));
+    frag.appendChild(el("band", left(cur.c), 0, t.widths[cur.c + 1] * CW, H));
+  }
+  for (let i = r0; i < r1; i++) {
+    const row = S.rows.get(i), y = RH * (i + 1) - sy;
+    for (let j = c0; j < c1; j++) {
+      const d = el("cell", left(j), y, t.widths[j + 1] * CW, RH);
+      if (active && i === cur.r && j === cur.c) d.classList.add("cur");
+      if (row && row.cells[j]) spans(d, row.cells[j]);
+      d.dataset.r = i; d.dataset.c = j;
+      frag.appendChild(d);
+    }
+  }
+  // Pinned headers: the column headers on top, the row headers on the left.
+  const bg = "background:var(--bg)";
+  const top = el("cell", 0, 0, W, RH); top.style.cssText += ";" + bg; frag.appendChild(top);
+  const side = el("cell", 0, RH, (headerW + 1) * CW, H); side.style.cssText += ";" + bg; frag.appendChild(side);
+  if (active && S.cross && t.cols) {
+    frag.appendChild(el("band", 0, RH * (cur.r + 1) - sy, (headerW + 1) * CW, RH));
+    frag.appendChild(el("band", left(cur.c), 0, t.widths[cur.c + 1] * CW, RH));
+  }
+  for (let i = r0; i < r1; i++) {
+    const row = S.rows.get(i);
+    const d = el("cell", 0, RH * (i + 1) - sy, headerW * CW, RH);
+    if (row) spans(d, row.header);
+    d.dataset.r = i;
+    frag.appendChild(d);
+  }
+  for (let j = c0; j < c1; j++) {
+    const d = el("cell", left(j), 0, t.widths[j + 1] * CW, RH);
+    spans(d, t.col_headers[j]);
+    d.dataset.c = j;
+    frag.appendChild(d);
+  }
+  const corner = el("cell a2", 0, 0, (headerW + 1) * CW, RH);
+  corner.style.cssText += ";" + bg;
+  corner.textContent = t.rows && t.cols ? t.corner : "";
+  frag.appendChild(corner);
+  $("stage").replaceChildren(frag);
+}
+
+const CHUNK = 200;
+function fetchRows(r0, r1) {
+  for (let c = Math.floor(r0 / CHUNK); c * CHUNK < r1; c++) {
+    if (S.requested.has(c)) continue;
+    let missing = false;
+    for (let i = c * CHUNK; i < Math.min((c + 1) * CHUNK, S.table.rows); i++) if (!S.rows.has(i)) { missing = true; break; }
+    if (!missing) continue;
+    S.requested.add(c);
+    const gen = S.gen;
+    S.engine.post({ op: "rows", view: view(), start: c * CHUNK, count: CHUNK }).then((res) => {
+      if (gen !== S.gen) return;
+      S.requested.delete(c);
+      if (!res.ok) return;
+      res.ok.rows.forEach((row, k) => S.rows.set(res.ok.start + k, row));
+      draw();
+    });
+  }
+}
+
+function clampCursor() {
+  const t = S.table;
+  if (!t) return;
+  S.cursor.r = Math.max(0, Math.min(S.cursor.r, t.rows - 1));
+  S.cursor.c = Math.max(0, Math.min(S.cursor.c, t.cols - 1));
+}
+
+function scrollToCursor() {
+  if (!S.table || !S.table.cols) return draw();
+  const g = $("grid");
+  const y = RH * (S.cursor.r + 1);
+  if (y < g.scrollTop + RH) g.scrollTop = y - RH;
+  else if (y + RH > g.scrollTop + g.clientHeight) g.scrollTop = y + RH - g.clientHeight;
+  const x = (colX[S.cursor.c] - headerW - 1) * CW, w = S.table.widths[S.cursor.c + 1] * CW;
+  const visible = g.clientWidth - (headerW + 1) * CW;
+  if (x < g.scrollLeft) g.scrollLeft = x;
+  else if (x + w > g.scrollLeft + visible) g.scrollLeft = Math.min(x, x + w - visible);
+  draw();
+}
+
+function moveCursor(dr, dc, abs) {
+  if (!S.table) return;
+  if (abs) { if (abs.r !== undefined) S.cursor.r = abs.r; if (abs.c !== undefined) S.cursor.c = abs.c; }
+  S.cursor.r += dr || 0; S.cursor.c += dc || 0;
+  clampCursor();
+  scrollToCursor();
+}
+
+// ---------------------------------------------------------------- the raw view
+
+/** The latest output changed: show it, scrolled to where it was for this filter. */
+function newDoc(filter, len) {
+  const R = S.raw;
+  if (R.filter !== null) S.rawOffsets.set(R.filter, { y: R.y, x: R.x, cursor: R.cursor });
+  const o = S.rawOffsets.get(filter) ?? { y: 0, x: 0, cursor: 0 };
+  Object.assign(R, { filter, len, y: o.y, x: o.x, cursor: o.cursor });
+  R.lines.clear();
+  R.requested.clear();
+  R.gen++;
+  clampRaw();
+  if (S.rawActive) drawRaw();
+  showOutputInfo();
+}
+
+/** Save is possible once there is an output. */
+function showOutputInfo() {
+  $("save").disabled = S.raw.filter === null;
+}
+
+/** Download the latest output as M-w copies it (compact JSON), named after the input. */
+async function saveOutput() {
+  const res = await S.engine.post({ op: "output" });
+  if (!res.ok) { setStatus(res.error || "Nothing to save."); return; }
+  const base = ($("inputname").textContent || "output").replace(/\.(json|jsonl|ndjson|txt)$/i, "").replace(/[^\w.-]+/g, "_") || "output";
+  const name = `${base}-output.json`;
+  const url = URL.createObjectURL(new Blob([res.ok.text + "\n"], { type: "application/json" }));
+  const a = Object.assign(document.createElement("a"), { href: url, download: name });
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  setStatus(`Saved ${name}.`);
+}
+
+function rawHeight() { return Math.max(1, Math.floor($("raw").clientHeight / RH)); }
+function rawWidth() { return Math.max(1, Math.floor($("raw").clientWidth / CW)); }
+const lineWidth = (line) => line.reduce((n, [t]) => n + [...t].length, 0);
+
+/** Like RawViewPanel::clamp: the cursor in range and on screen. Only `right` limits x. */
+function clampRaw() {
+  const R = S.raw, h = rawHeight();
+  R.cursor = Math.max(0, Math.min(R.cursor, R.len - 1));
+  if (R.cursor < R.y) R.y = R.cursor;
+  if (R.cursor >= R.y + h) R.y = R.cursor - h + 1;
+  R.y = Math.max(0, Math.min(R.y, R.len - h));
+  R.x = Math.max(0, R.x);
+}
+
+function drawRaw() {
+  const R = S.raw, h = rawHeight();
+  clampRaw();
+  const end = Math.min(R.len, R.y + h);
+  for (let c = Math.floor(R.y / CHUNK); c * CHUNK < end; c++) {
+    if (R.requested.has(c)) continue;
+    R.requested.add(c);
+    const gen = R.gen;
+    S.engine.post({ op: "raw_lines", start: c * CHUNK, count: CHUNK }).then((res) => {
+      if (gen !== R.gen || !res.ok) return;
+      res.ok.lines.forEach((line, k) => R.lines.set(res.ok.start + k, line));
+      if (S.rawActive) drawRaw();
+    });
+  }
+  const frag = document.createDocumentFragment();
+  const active = document.activeElement === $("raw");
+  for (let i = R.y; i < end; i++) {
+    const d = document.createElement("div");
+    d.className = "rline";
+    d.dataset.line = i;
+    const line = R.lines.get(i);
+    if (line && active && i === R.cursor) {
+      // Like the terminal: the cursor line's text in reverse, without the indentation.
+      const text = line.map(([t]) => t).join("");
+      const indent = text.length - text.trimStart().length;
+      const rest = text.slice(indent);
+      d.append(" ".repeat(indent));
+      const cur = document.createElement("span");
+      cur.className = "cur";
+      spans(cur, rest ? splitSpans(line, indent) : [[" ", 0]]);
+      d.appendChild(cur);
+    } else if (line) spans(d, line);
+    frag.appendChild(d);
+  }
+  $("rawlines").replaceChildren(frag);
+  $("rawlines").style.transform = `translateX(${-R.x * CW}px)`;
+  $("pos").textContent = ` ${Math.min(R.y + 1, R.len)}-${end}/${R.len}`;
+}
+
+/** The spans of `line` without its first `n` characters. */
+function splitSpans(line, n) {
+  const out = [];
+  for (const [t, st] of line) {
+    const chars = [...t];
+    if (n >= chars.length) { n -= chars.length; continue; }
+    out.push([chars.slice(n).join(""), st]);
+    n = 0;
+  }
+  return out;
+}
+
+/** Like the raw view's `enter`: append the selector of the value under the cursor. */
+async function rawEnter() {
+  const res = await S.engine.post({ op: "raw_enter", prompt: S.prompt.text, line: S.raw.cursor });
+  if (res.ok && res.ok.prompt !== null) setPrompt(res.ok.prompt);
+}
+
+/** Raw view functions, by their names in tjex (RawViewAction). */
+function doRaw(name) {
+  const R = S.raw, page = rawHeight(), step = 8;
+  const f = {
+    Up: () => R.cursor--, Down: () => R.cursor++, Left: () => (R.x -= step),
+    Right: () => {
+      // Not past the end of the widest visible line.
+      let widest = 0;
+      for (let i = R.y; i < R.y + page; i++) if (R.lines.has(i)) widest = Math.max(widest, lineWidth(R.lines.get(i)));
+      const max = Math.max(0, widest - rawWidth());
+      if (R.x < max) R.x = Math.min(R.x + step, max);
+    },
+    FirstLine: () => (R.cursor = 0), LastLine: () => (R.cursor = R.len),
+    NextPage: () => { R.y += page; R.cursor += page; }, PrevPage: () => { R.y -= page; R.cursor -= page; },
+    FirstCol: () => (R.x = 0), Enter: rawEnter,
+    CopyContent: async () => { const res = await S.engine.post({ op: "raw_text" }); if (res.ok) copy(res.ok.text); },
+  }[name];
+  if (f) f();
+  drawRaw();
+}
+
+/** Show the raw view in place of the table, coming from the focused panel. */
+// Like tjex, the main area shows the table or the raw view (S.rawActive, tjex's
+// prompt_other); the focus is in the prompt or in the main area.
+
+/** Show the raw view in place of the table; `focus` moves the focus into it. */
+function showRaw(focus) {
+  if (S.raw.filter === null) return;
+  S.rawActive = true;
+  $("raw").hidden = false;
+  if (focus) $("raw").focus();
+  drawRaw();
+}
+
+/** Show the table again; if the raw view had the focus, the table gets it. */
+function hideRaw() {
+  if (!S.rawActive) return;
+  const focused = document.activeElement === $("raw");
+  S.rawActive = false;
+  $("raw").hidden = true;
+  $("pos").textContent = "";
+  if (S.table) { sizeStage(); draw(); }
+  if (focused) { if (S.table) focusTable(); else focusPrompt(); }
+}
+
+/**
+ * Like tjex's toggle_raw_view: swap table and raw view. The prompt keeps the
+ * focus; from the prompt, opening waits for the filter and needs an output.
+ */
+function toggleRaw() {
+  if (S.rawActive) return hideRaw();
+  if (promptFocused()) {
+    if (S.running || S.queued) { S.rawAfterRun = true; return; }
+    if (!S.lastRunDoc) return;
+  }
+  showRaw(!promptFocused());
+}
+
+/** From the prompt to the main area, if the latest filter has something to show there. */
+function toMain() {
+  if (S.rawActive) { if (S.lastRunDoc && S.raw.filter !== null) $("raw").focus(); }
+  else if (S.lastRunOk) focusTable();
+}
+
+// ---------------------------------------------------------------- the prompt editor
+
+// Key names, as tjex::keys::key_name gives them in the terminal
+// (`a`, `\x0b` for C-k, `M-f`, `KEY_LEFT`, `kLFT5` for C-<left>, ...).
+const US_KEYS = {
+  Minus: ["-", "_"], Equal: ["=", "+"], BracketLeft: ["[", "{"], BracketRight: ["]", "}"],
+  Backslash: ["\\", "|"], Semicolon: [";", ":"], Quote: ["'", '"'], Comma: [",", "<"],
+  Period: [".", ">"], Slash: ["/", "?"], Backquote: ["`", "~"], Space: [" ", " "],
+};
+const SPECIAL_KEYS = {
+  ArrowUp: ["KEY_UP", "KEY_SR", "kUP"], ArrowDown: ["KEY_DOWN", "KEY_SF", "kDN"],
+  ArrowLeft: ["KEY_LEFT", "KEY_SLEFT", "kLFT"], ArrowRight: ["KEY_RIGHT", "KEY_SRIGHT", "kRIT"],
+  Home: ["KEY_HOME", "KEY_SHOME", "kHOM"], End: ["KEY_END", "KEY_SEND", "kEND"],
+  PageUp: ["KEY_PPAGE", "KEY_SPREVIOUS", "kPRV"], PageDown: ["KEY_NPAGE", "KEY_SNEXT", "kNXT"],
+  Delete: ["KEY_DC", "KEY_SDC", "kDC"], Insert: ["KEY_IC", "KEY_SIC", "kIC"],
+};
+
+/** The key's character on a US layout: Alt (Option on macOS) changes e.key. */
+function physicalChar(e) {
+  const c = e.code, s = e.shiftKey;
+  if (/^Key[A-Z]$/.test(c)) return s ? c[3] : c[3].toLowerCase();
+  if (/^Digit\d$/.test(c)) return s ? ")!@#$%^&*("[+c[5]] : c[5];
+  return US_KEYS[c] ? US_KEYS[c][s ? 1 : 0] : null;
+}
+
+function controlChar(c) {
+  if (/^[a-zA-Z]$/.test(c)) return String.fromCharCode(c.toLowerCase().charCodeAt(0) - 96);
+  if (c >= "4" && c <= "7") return String.fromCharCode(c.charCodeAt(0) - 52 + 0x1c);
+  return { " ": "\0", "@": "\0", "2": "\0", "[": "\x1b", "3": "\x1b", "\\": "\x1c", "]": "\x1d", "^": "\x1e", "_": "\x1f", "/": "\x1f" }[c] ?? c;
+}
+
+/**
+ * `{name, text}` for a key press: `name` as in the terminal, `text` the
+ * character the layout produced with Alt (typed if `M-…` is unbound, so
+ * Option+5 still types `[` on a German Mac). `null` for keys without a name.
+ */
+function keyName(e) {
+  const altGr = e.getModifierState && e.getModifierState("AltGraph");
+  const alt = e.altKey && !altGr, ctrl = e.ctrlKey && !altGr, shift = e.shiftKey;
+  let name, special = true;
+  if (SPECIAL_KEYS[e.key]) {
+    const [plain, shifted, base] = SPECIAL_KEYS[e.key];
+    name = !shift && !alt && !ctrl ? plain : shift && !alt && !ctrl ? shifted : base + (1 + shift + 2 * alt + 4 * ctrl);
+  } else if (e.key === "Enter") { name = "\n"; special = false; }
+  else if (e.key === "Tab") { if (shift) name = "KEY_BTAB"; else { name = "\t"; special = false; } }
+  else if (e.key === "Backspace") { name = ctrl ? "\x08" : "KEY_BACKSPACE"; special = false; }
+  else if (e.key === "Escape") return { name: alt ? "M-ESC" : "ESC" };
+  else if (/^F\d\d?$/.test(e.key)) return { name: `KEY_F(${e.key.slice(1)})` };
+  else if ([...e.key].length === 1) {
+    // Like a terminal, use what the layout produces (C-_ is Ctrl+Shift+- on
+    // a German keyboard). Only where Alt makes it a symbol (Option+f is ƒ
+    // on a Mac) use the key's US character, so Option+f is still M-f.
+    let c = e.key;
+    if ((alt || ctrl) && !/^[\x20-\x7e]$/.test(c)) c = physicalChar(e) ?? c;
+    name = ctrl ? controlChar(c) : c;
+    special = false;
+  } else return null; // modifiers, dead keys, IME
+  return { name: alt && !special ? "M-" + name : name, text: alt && !ctrl && [...e.key].length === 1 ? e.key : null };
+}
+function promptFocused() { return document.activeElement === $("pin"); }
+
+/** Show a new editor state; re-run the filter if the text changed. */
+function applyState(st) {
+  const changed = !S.prompt || st.text !== S.prompt.text;
+  S.prompt = st;
+  renderPrompt();
+  if (changed) schedule();
+}
+
+function renderPrompt() {
+  const { text, cursor } = S.prompt, chars = [...text];
+  $("ppre").textContent = chars.slice(0, cursor).join("");
+  $("pcur").textContent = chars[cursor] ?? " ";
+  $("ppost").textContent = chars.slice(cursor + 1).join("");
+  // Keep the cursor visible, like tjex's horizontal scrolling.
+  const box = $("ptext"), cur = $("pcur");
+  if (cur.offsetLeft - box.offsetLeft < box.scrollLeft) box.scrollLeft = cur.offsetLeft - box.offsetLeft;
+  else if (cur.offsetLeft - box.offsetLeft + CW > box.scrollLeft + box.clientWidth) box.scrollLeft = cur.offsetLeft - box.offsetLeft + CW - box.clientWidth;
+}
+
+function setPrompt(text) { applyState(S.editor.call({ op: "prompt_set", text })); }
+
+/** Run what a key press asked for. */
+function handle(res) {
+  if (res.state) applyState(res.state);
+  if (res.copy !== undefined) copy(res.copy);
+  if (res.table) doTable(res.table);
+  if (res.raw_view) doRaw(res.raw_view);
+  if (res.global) doGlobal(res.global);
+}
+
+// ---------------------------------------------------------------- actions
+
+async function act(action) {
+  if (!S.table) return;
+  const res = await S.engine.post({ op: "rewrite", action, prompt: S.prompt.text, view: view(), row: S.cursor.r, col: S.cursor.c });
+  if (res.error) { setStatus(res.error); return; }
+  const { prompt, keep } = res.ok;
+  const d = toData(S.cursor);
+  // Column 0 holds the row summaries, so data cell (r, c) of the result is (c - 1, r + 1) here.
+  const mem = { all: d, row: { r: d.r, c: 0 }, col: { r: 0, c: d.c }, transposed: { r: Math.max(0, d.c - 1), c: d.r + 1 } }[keep];
+  if (mem) S.memory.set(prompt, { ...mem, transposed: S.transposed });
+  setPrompt(prompt);
+}
+
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); setStatus("Copied."); }
+  catch { setStatus("The browser refused access to the clipboard."); }
+}
+async function copyCell() {
+  const res = await S.engine.post({ op: "cell", prompt: S.current, view: view(), row: S.cursor.r, col: S.cursor.c });
+  if (!res.ok || res.ok.json === null) return;
+  const v = JSON.parse(res.ok.json);
+  copy(typeof v === "string" ? v : JSON.stringify(v));
+}
+async function copyOutput() {
+  const res = await S.engine.post({ op: "output" });
+  if (res.ok) copy(res.ok.text);
+}
+
+function pageRows() { return Math.max(1, Math.floor($("grid").clientHeight / RH) - 1); }
+
+/** Table functions, by their names in tjex (TableAction). */
+function doTable(name) {
+  const T = S.table;
+  const f = {
+    Up: () => moveCursor(-1), Down: () => moveCursor(1), Left: () => moveCursor(0, -1), Right: () => moveCursor(0, 1),
+    FirstRow: () => moveCursor(0, 0, { r: 0 }), LastRow: () => T && moveCursor(0, 0, { r: T.rows - 1 }),
+    NextPage: () => moveCursor(pageRows()), PrevPage: () => moveCursor(-pageRows()),
+    LastCol: () => T && moveCursor(0, 0, { c: T.cols - 1 }), FirstCol: () => moveCursor(0, 0, { c: 0 }),
+    FullWidth: () => { S.fullWidth = !S.fullWidth; relayout(); },
+    IncWidth: () => { S.width++; S.fullWidth = false; relayout(); },
+    DecWidth: () => { S.width = Math.max(1, S.width - 1); S.fullWidth = false; relayout(); },
+    CopyContent: copyOutput, CopyCellContent: copyCell,
+    EnterCell: () => act("enter_cell"), EnterRow: () => act("enter_row"),
+    ExpandRow: () => act("expand_row"), ExpandCol: () => act("expand_col"),
+    ExpandAllRows: () => act("expand_all_rows"), ExpandAllCols: () => act("expand_all_cols"),
+    DeleteRow: () => act("delete_row"), DeleteCol: () => act("delete_col"),
+    SelectCol: () => act("select_col"), SortByCol: () => act("sort_by_col"),
+    TransposeData: () => act("transpose_data"),
+    HexSigned: () => setIntFormat("hex_signed"), HexTwosComplement: () => setIntFormat("hex_twos_complement"),
+    Transpose: toggleTranspose,
+    HighlightCross: () => { S.cross = !S.cross; draw(); },
+  }[name];
+  if (f) f();
+}
+function toggleTranspose() {
+  if (!S.table) return;
+  S.transposed = !S.transposed;
+  S.cursor = { r: S.cursor.c, c: S.cursor.r };
+  relayout();
+}
+function setIntFormat(f) { S.intFormat = S.intFormat === f ? "decimal" : f; relayout(); }
+
+/** Functions the terminal has but the browser can't do: not listed. */
+const TERMINAL_ONLY = new Set(["quit", "add_to_history", "search_forward", "search_backward"]);
+
+/** Global functions other than undo/redo (which the editor does itself). */
+function doGlobal(name) {
+  if (name === "ToggleActive") toggleActive();
+  else if (name === "ToggleRawView") toggleRaw();
+  else if (name === "Help") toggleHelp();
+  else if (name === "Reload") schedule(true);
+}
+
+function focusPrompt() { $("pin").focus(); }
+function focusTable() { if (S.table) $("grid").focus(); }
+
+/** Like tjex: between the prompt and the main area (table or raw view). Leaving the prompt waits for the filter. */
+function toggleActive() {
+  if (!promptFocused()) return focusPrompt();
+  if (S.running || S.queued) S.toTableAfterRun = true;
+  else toMain();
+}
+
+// Keys in the prompt: everything goes to tjex's editor, except what the
+// browser must keep (focus navigation, Cmd shortcuts, native copy/paste).
+const BROWSER_KEYS = new Set(["KEY_BTAB", "\x16", "\x03", "\x18"]); // Shift+Tab, C-v, C-c, C-x
+function promptKeydown(e) {
+  if (e.isComposing || e.metaKey) return;
+  const k = keyName(e);
+  if (!k || BROWSER_KEYS.has(k.name)) return;
+  const res = S.editor.call({ op: "key", panel: "prompt", key: k.name, text: k.text });
+  if (res.unhandled) return;
+  e.preventDefault();
+  e.stopPropagation();
+  handle(res);
+}
+
+function tableKeydown(e) {
+  if ($("pastedlg").open || promptFocused() || e.metaKey) return;
+  const t = document.activeElement;
+  if (t && t !== $("grid") && t !== $("raw") && t !== document.body) return; // the sidebar's controls
+  const k = keyName(e);
+  if (!k || BROWSER_KEYS.has(k.name)) return;
+  const panel = S.rawActive ? "raw_view" : "table";
+  if (panel === "table" && !S.table && k.name === "\t") return;
+  const res = S.editor.call({ op: "key", panel, key: k.name });
+  if (res.unhandled) return;
+  e.preventDefault();
+  handle(res);
+}
+
+// ---------------------------------------------------------------- sidebar
+
+function fmtSize(n) { return n < 1024 ? n + " B" : n < 1048576 ? (n / 1024).toFixed(1) + " KB" : (n / 1048576).toFixed(1) + " MB"; }
+
+async function setInput(files, name) {
+  const texts = files.map((f) => f.text);
+  const size = texts.reduce((a, t) => a + t.length, 0);
+  $("inputname").textContent = name;
+  $("inputname").title = files.map((f) => f.name).join(", ");
+  S.queued = null;
+  const res = await S.engine.load(texts, $("slurp").checked, !!S.running);
+  S.current = null; S.table = null; S.tableEngine = undefined; S.memory.clear();
+  hideRaw();
+  Object.assign(S.raw, { filter: null, len: 0, y: 0, x: 0, cursor: 0 });
+  S.raw.gen++;
+  S.rawOffsets.clear();
+  showOutputInfo();
+  $("stage").replaceChildren();
+  $("inner").style.cssText = "";
+  if (res.error) { $("inputinfo").textContent = fmtSize(size); setStatus(res.error); return; }
+  const n = res.ok.inputs;
+  $("inputinfo").textContent = `${fmtSize(size)} · ${n} value${n === 1 ? "" : "s"}`;
+  S.editor = await Editor.create(S.module); // a fresh prompt and history
+  S.prompt = null;
+  applyState(S.editor.call({ op: "prompt_state" })); // runs "."
+  S.toTableAfterRun = !promptFocused();
+}
+
+async function openFiles(list) {
+  const files = await Promise.all([...list].map(async (f) => ({ name: f.name, text: await f.text() })));
+  if (!files.length) return;
+  S.files = files;
+  setInput(files, files.length === 1 ? files[0].name : `${files.length} files`);
+}
+
+// ---------------------------------------------------------------- share links
+// The input and filter travel in the link's #fragment, which browsers never
+// send to a server: {v, name, filter, slurp, files: [{name, text}]} as JSON,
+// deflate-compressed and base64url-encoded.
+
+const SHARE_KEY = "s=";
+const SHARE_LONG = 8000; // links longer than this get cut off by some chat apps and shorteners
+
+async function pipeBytes(bytes, transform) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(transform)).arrayBuffer());
+}
+function toBase64url(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+function fromBase64url(s) {
+  const bin = atob(s.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
+}
+
+async function encodeShare(state) {
+  const json = new TextEncoder().encode(JSON.stringify({ v: 1, ...state }));
+  return SHARE_KEY + toBase64url(await pipeBytes(json, new CompressionStream("deflate-raw")));
+}
+/** The shared state in a fragment (without "#"), or null if it holds none; throws if it is damaged. */
+async function decodeShare(fragment) {
+  if (!fragment.startsWith(SHARE_KEY)) return null;
+  const bytes = await pipeBytes(fromBase64url(fragment.slice(SHARE_KEY.length)), new DecompressionStream("deflate-raw"));
+  const st = JSON.parse(new TextDecoder().decode(bytes));
+  if (st.v !== 1 || !Array.isArray(st.files) || !st.files.length || st.files.some((f) => typeof f.text !== "string"))
+    throw new Error("unsupported link");
+  return st;
+}
+
+async function shareLink() {
+  if (!S.files || !S.prompt) return;
+  const files = S.files.map(({ name, text }) => ({ name, text }));
+  const fragment = await encodeShare({ name: $("inputname").textContent, filter: S.prompt.text, slurp: $("slurp").checked, files });
+  const url = location.href.replace(/#.*$/, "") + "#" + fragment;
+  const size = fmtSize(url.length);
+  const long = url.length > SHARE_LONG ? " Long links may be cut off by chat apps and link shorteners." : "";
+  try {
+    await navigator.clipboard.writeText(url);
+    setStatus(`Link copied (${size}).${long}`);
+  } catch {
+    // Put it in the address bar instead, to copy from there.
+    history.replaceState(history.state, "", url);
+    setStatus(`The browser refused access to the clipboard: the link (${size}) is in the address bar.${long}`);
+  }
+}
+
+/** Load the input and filter of a shared link; whether the fragment held one. */
+async function openShared() {
+  const fragment = location.hash.slice(1);
+  let st;
+  try { st = await decodeShare(fragment); }
+  catch { S.notice = "Could not read the shared link; it may have been cut off."; setStatus(S.notice); return false; }
+  finally {
+    // A reload after loading other data should not bring the shared state back.
+    if (fragment.startsWith(SHARE_KEY)) history.replaceState(history.state, "", location.href.replace(/#.*$/, ""));
+  }
+  if (!st) return false;
+  S.files = st.files.map((f, i) => ({ name: typeof f.name === "string" ? f.name : `file ${i + 1}`, text: f.text }));
+  $("slurp").checked = !!st.slurp;
+  const name = typeof st.name === "string" && st.name ? st.name : S.files.length === 1 ? S.files[0].name : `${S.files.length} files`;
+  await setInput(S.files, name);
+  if (typeof st.filter === "string" && S.prompt && st.filter !== S.prompt.text) setPrompt(st.filter);
+  return true;
+}
+
+const KEY_SYMBOLS = {
+  KEY_UP: "↑", KEY_DOWN: "↓", KEY_LEFT: "←", KEY_RIGHT: "→", KEY_NPAGE: "PgDn", KEY_PPAGE: "PgUp",
+  KEY_HOME: "Home", KEY_END: "End", KEY_DC: "Del", KEY_BACKSPACE: "⌫", "\n": "⏎", "\t": "Tab", ESC: "Esc",
+};
+const fmtKey = (k) => { const m = /^(M-)?([\s\S]*)$/.exec(k); return (m[1] || "") + (KEY_SYMBOLS[m[2]] ?? m[2]); };
+
+function renderHotkeys() {
+  const titles = { global: "Global", prompt: "In Prompt", table: "In Table", raw_view: "In Raw View" };
+  const table = document.createElement("table");
+  table.className = "keys";
+  for (const { panel, functions } of S.editor.call({ op: "hotkeys" })) {
+    const th = document.createElement("th");
+    th.colSpan = 2;
+    const h = document.createElement("h3");
+    h.textContent = titles[panel];
+    th.appendChild(h);
+    table.insertRow().appendChild(th);
+    for (const f of functions) {
+      if (TERMINAL_ONLY.has(f.name)) continue;
+      const tr = table.insertRow();
+      const keys = document.createElement("div");
+      keys.className = "keylist";
+      tr.insertCell().appendChild(keys);
+      for (const k of f.keys) { const kbd = document.createElement("kbd"); kbd.textContent = fmtKey(k); keys.appendChild(kbd); }
+      const what = tr.insertCell();
+      {
+        const b = document.createElement("button");
+        b.className = "fn";
+        b.textContent = f.name;
+        b.title = "Run " + f.name;
+        b.onmousedown = (e) => e.preventDefault(); // keep the focus where it is
+        b.onclick = () => runFunction(panel, f.name);
+        what.appendChild(b);
+        tr.classList.add("run");
+        tr.onclick = (e) => { if (e.target !== b) b.click(); };
+      }
+      if (f.description) { const d = document.createElement("div"); d.className = "desc"; d.textContent = f.description; what.appendChild(d); }
+    }
+  }
+  $("hotkeys").appendChild(table);
+}
+
+/** Run a function from the hotkey list, as if its key had been pressed in its panel. */
+function runFunction(panel, name) {
+  const target = panel === "global" ? S.panel : panel;
+  if (target === "raw_view") {
+    if (S.rawActive) $("raw").focus();
+    else if (S.raw.filter !== null && (S.panel !== "prompt" || S.lastRunDoc)) showRaw(true);
+    else return;
+  } else if (target === "table") {
+    if (!S.table) return;
+    hideRaw();
+    focusTable();
+  } else focusPrompt();
+  handle(S.editor.call({ op: "call", panel, name }));
+}
+
+const SIDE_MIN = 220;
+function setSideWidth(w, save = true) {
+  w = Math.round(Math.max(SIDE_MIN, Math.min(w, window.innerWidth * 0.8)));
+  $("side").style.setProperty("--side-w", w + "px");
+  $("resize").setAttribute("aria-valuenow", w);
+  if (save) try { localStorage.setItem("tjex.sidebarWidth", w); } catch {}
+  if (S.table) { sizeStage(); draw(); }
+  if (S.prompt) renderPrompt();
+}
+
+/** Resize the sidebar by dragging its left edge (or with the arrow keys). */
+function wireResize() {
+  const h = $("resize");
+  h.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    h.setPointerCapture(e.pointerId);
+    h.classList.add("drag");
+    document.body.classList.add("resizing");
+    const startX = e.clientX, startW = $("side").getBoundingClientRect().width;
+    const move = (e) => setSideWidth(startW + startX - e.clientX, false);
+    const up = (e) => {
+      h.releasePointerCapture(e.pointerId);
+      h.classList.remove("drag");
+      document.body.classList.remove("resizing");
+      h.removeEventListener("pointermove", move);
+      h.removeEventListener("pointerup", up);
+      setSideWidth($("side").getBoundingClientRect().width);
+    };
+    h.addEventListener("pointermove", move);
+    h.addEventListener("pointerup", up);
+  });
+  h.addEventListener("dblclick", () => setSideWidth(340));
+  h.addEventListener("keydown", (e) => {
+    const d = { ArrowLeft: 20, ArrowRight: -20 }[e.key];
+    if (!d) return;
+    e.preventDefault();
+    setSideWidth($("side").getBoundingClientRect().width + d);
+  });
+  let w = null;
+  try { w = +localStorage.getItem("tjex.sidebarWidth") || null; } catch {}
+  if (w) setSideWidth(w, false);
+}
+
+/** Like tjex's help overlay: show the sidebar's hotkey list, or fold the sidebar if it is shown. */
+function toggleHelp() {
+  const side = $("side"), body = $("sidebody"), keys = $("hotkeys").getBoundingClientRect();
+  const shown = !side.classList.contains("folded") && keys.top < body.getBoundingClientRect().bottom && keys.bottom > 0;
+  if (shown) return setFolded(true);
+  setFolded(false);
+  requestAnimationFrame(() => $("hotkeys").previousElementSibling.scrollIntoView({ block: "start" }));
+}
+
+function setFolded(folded) {
+  $("side").classList.toggle("folded", folded);
+  $("fold").setAttribute("aria-expanded", !folded);
+  $("fold").title = folded ? "Show sidebar" : "Hide sidebar";
+  try { localStorage.setItem("tjex.sidebar", folded ? "folded" : "open"); } catch {}
+  requestAnimationFrame(() => { if (S.table) { sizeStage(); draw(); } if (S.prompt) renderPrompt(); });
+}
+
+// ---------------------------------------------------------------- wiring
+
+function wire() {
+  const g = $("grid");
+  g.addEventListener("scroll", draw);
+  new ResizeObserver(() => { if (S.table) { sizeStage(); draw(); } }).observe(g);
+  g.addEventListener("mousedown", (e) => {
+    const c = e.target.closest(".cell");
+    if (c && (c.dataset.r !== undefined || c.dataset.c !== undefined)) {
+      moveCursor(0, 0, { r: c.dataset.r === undefined ? undefined : +c.dataset.r, c: c.dataset.c === undefined ? undefined : +c.dataset.c });
+      // The click count, not dblclick: the first click redraws the cells.
+      if (e.detail === 2 && c.dataset.r !== undefined && c.dataset.c !== undefined) act("enter_cell");
+    }
+  });
+  g.addEventListener("focus", draw);
+  g.addEventListener("blur", draw);
+  document.addEventListener("keydown", tableKeydown);
+  // The mouse's back and forward buttons undo and redo, instead of leaving
+  // the page (which would lose the session). Browsers navigate on mouseup.
+  const historyButton = (e) => (e.button === 3 ? "undo" : e.button === 4 ? "redo" : null);
+  /** Undo or redo the prompt; whether that changed anything. */
+  const historyUndoRedo = (name) => {
+    if ($("pastedlg").open || !S.editor || !S.prompt) return false;
+    const before = S.prompt.text;
+    handle(S.editor.call({ op: "call", panel: "global", name }));
+    return S.prompt.text !== before;
+  };
+  window.addEventListener("mousedown", (e) => { if (historyButton(e)) e.preventDefault(); });
+  window.addEventListener("mouseup", (e) => {
+    const name = historyButton(e);
+    if (!name) return;
+    e.preventDefault();
+    historyUndoRedo(name);
+  });
+  // Some browsers (e.g. Vivaldi) go back and forward before the page sees
+  // the buttons, so the page's own history also has one entry on each side:
+  // stepping onto it undoes or redoes, and returns to the middle.
+  let trapped = false, settling = false;
+  const trap = () => {
+    if (trapped) return;
+    trapped = true; // entries added without a user action would be skipped by the browser
+    history.replaceState({ tjex: "back" }, "");
+    history.pushState({ tjex: "mid" }, "");
+    history.pushState({ tjex: "forward" }, "");
+    settling = true;
+    history.back();
+  };
+  window.addEventListener("pointerdown", trap, true);
+  window.addEventListener("keydown", trap, true);
+  window.addEventListener("popstate", (e) => {
+    const where = e.state && e.state.tjex;
+    if (where === "mid" || !where) { settling = false; return; }
+    if (settling) return;
+    settling = true;
+    if (where === "back") {
+      // Nothing to undo: let back leave the page, as usual.
+      if (!historyUndoRedo("undo")) {
+        history.back();
+        // No page before this one: back again later should still undo.
+        setTimeout(() => { if (history.state && history.state.tjex === "back") history.forward(); }, 300);
+        return;
+      }
+      history.forward();
+    } else {
+      historyUndoRedo("redo");
+      history.back();
+    }
+  });
+
+  g.addEventListener("focus", () => (S.panel = "table"));
+  const raw = $("raw");
+  raw.addEventListener("focus", () => { S.panel = "raw_view"; if (S.rawActive) drawRaw(); });
+  raw.addEventListener("blur", () => { if (S.rawActive) drawRaw(); });
+  raw.addEventListener("mousedown", (e) => {
+    const l = e.target.closest(".rline");
+    if (!l) return;
+    S.raw.cursor = +l.dataset.line;
+    drawRaw();
+    // The click count, not dblclick: the first click redraws the lines.
+    if (e.detail === 2) rawEnter();
+  });
+  new ResizeObserver(() => { if (S.rawActive) drawRaw(); }).observe(raw);
+  raw.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    const R = S.raw;
+    const dx = e.shiftKey ? e.deltaY : e.deltaX, dy = e.shiftKey ? 0 : e.deltaY;
+    const unit = e.deltaMode === 1 ? 1 : 1 / RH;
+    R.y += Math.trunc(dy * unit) || Math.sign(dy);
+    R.x = Math.max(0, R.x + (Math.trunc(dx * (e.deltaMode === 1 ? 1 : 1 / CW)) || Math.sign(dx)));
+    drawRaw();
+  }, { passive: false });
+  const pin = $("pin");
+  pin.addEventListener("focus", () => (S.panel = "prompt"));
+  pin.addEventListener("keydown", promptKeydown);
+  pin.addEventListener("focus", () => $("prompt").classList.add("focus"));
+  pin.addEventListener("blur", () => $("prompt").classList.remove("focus"));
+  pin.addEventListener("paste", (e) => {
+    e.preventDefault();
+    applyState(S.editor.call({ op: "prompt_insert", text: e.clipboardData.getData("text/plain") }));
+  });
+  // Text that arrives without a handled key press: IME, dead keys, phones.
+  const takeText = () => {
+    const text = pin.value;
+    pin.value = "";
+    if (text) applyState(S.editor.call({ op: "prompt_insert", text }));
+  };
+  pin.addEventListener("input", (e) => { if (!e.isComposing) takeText(); });
+  pin.addEventListener("compositionend", takeText);
+  $("promptline").addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    focusPrompt();
+    const box = $("ptext"), x = e.clientX - box.getBoundingClientRect().left + box.scrollLeft;
+    const cursor = Math.max(0, Math.min([...S.prompt.text].length, Math.round(x / CW)));
+    applyState(S.editor.call({ op: "prompt_cursor", cursor }));
+  });
+
+  $("fold").onclick = () => setFolded(!$("side").classList.contains("folded"));
+  $("open").onclick = () => $("file").click();
+  $("save").onclick = saveOutput;
+  $("save").onmousedown = (e) => e.preventDefault(); // keep the focus in the prompt or table
+  $("share").onclick = shareLink;
+  $("share").onmousedown = (e) => e.preventDefault();
+  window.addEventListener("hashchange", () => { if (S.editor) openShared(); });
+  $("file").onchange = (e) => { openFiles(e.target.files); e.target.value = ""; };
+  $("slurp").onchange = () => { if (S.files) setInput(S.files, $("inputname").textContent); };
+  $("paste").onclick = () => { $("pastetext").value = ""; $("pastedlg").showModal(); };
+  $("pastedlg").addEventListener("close", () => {
+    if ($("pastedlg").returnValue === "ok" && $("pastetext").value.trim()) {
+      S.files = [{ name: "pasted", text: $("pastetext").value }];
+      setInput(S.files, "pasted JSON");
+    }
+  });
+
+  let depth = 0;
+  window.addEventListener("dragenter", (e) => { e.preventDefault(); depth++; $("drop").style.display = "flex"; });
+  window.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; $("drop").style.display = "none"; } });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("drop", (e) => { e.preventDefault(); depth = 0; $("drop").style.display = "none"; openFiles(e.dataTransfer.files); });
+}
+
+(async function main() {
+  measure();
+  wire();
+  wireResize();
+  let folded = false;
+  try { folded = localStorage.getItem("tjex.sidebar") === "folded"; } catch {}
+  setFolded(folded);
+  try {
+    S.module = await loadModule();
+    S.engine = new Engine(S.module);
+    S.editor = await Editor.create(S.module);
+  } catch (e) {
+    setStatus("Could not start WebAssembly: " + e);
+    return;
+  }
+  renderHotkeys();
+  if (await openShared()) return;
+  // Builds with --release have no sample: start with a null input, like tjex -n.
+  const sample = $("sample").textContent.trim();
+  S.files = [sample ? { name: "sample.json", text: sample } : { name: "null", text: "null" }];
+  if (!sample) focusPrompt();
+  await setInput(S.files, sample ? "sample.json" : "null input");
+})();
+</script>
+</body>
+</html>

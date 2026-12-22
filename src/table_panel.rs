@@ -93,6 +93,8 @@ pub enum TableAction {
     HighlightCross,
     SearchForward,
     SearchBackward,
+    Recenter,
+    RecenterHorizontal,
 }
 
 pub fn table_bindings() -> KeyBindings<TableAction> {
@@ -106,6 +108,24 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
     b.add(&["M->"], "last_row", Some("Jump to last row"), LastRow);
     b.add(&["KEY_NPAGE"], "next_page", None, NextPage);
     b.add(&["KEY_PPAGE"], "prev_page", None, PrevPage);
+    b.add(
+        &["C-l"],
+        "recenter",
+        Some(
+            "Scroll so that the selected row is in the middle of the screen.\n\
+             Repeat to move it to the top, then to the bottom.\n",
+        ),
+        Recenter,
+    );
+    b.add(
+        &["M-l"],
+        "recenter_horizontal",
+        Some(
+            "Scroll so that the selected column is in the middle of the screen.\n\
+             Repeat to move it to the left edge, then to the right edge.\n",
+        ),
+        RecenterHorizontal,
+    );
     b.add(
         &["KEY_END", "C-e"],
         "last_col",
@@ -294,6 +314,10 @@ pub struct TablePanel {
     row_header_region: Region,
     col_header_region: Region,
     pub active: bool,
+    /// Position of the next `recenter` in its center / top / bottom cycle.
+    recenter_step: u8,
+    /// Position of the next `recenter_horizontal` in its center / left / right cycle.
+    recenter_x_step: u8,
 }
 
 fn empty_table() -> TjexError {
@@ -320,6 +344,8 @@ impl TablePanel {
             row_header_region: Region::default(),
             col_header_region: Region::default(),
             active: false,
+            recenter_step: 0,
+            recenter_x_step: 0,
         }
     }
 
@@ -592,6 +618,49 @@ impl TablePanel {
         self.propagate_content_base();
     }
 
+    /// Start the `recenter` and `recenter_horizontal` cycles over.
+    pub fn reset_recenter(&mut self) {
+        self.recenter_step = 0;
+        self.recenter_x_step = 0;
+    }
+
+    /// Scroll vertically so that the cursor's row is in the middle, at the
+    /// top or at the bottom of the screen, depending on `recenter_step`.
+    fn recenter(&mut self) {
+        let height = self.content_region.height().max(1);
+        let y = self.cursor.y;
+        let base = match self.recenter_step {
+            0 => y - height / 2,
+            1 => y,
+            _ => y - height + 1,
+        };
+        self.content_region.offset.y = base.max(0);
+        self.recenter_step = (self.recenter_step + 1) % 3;
+        self.propagate_content_base();
+    }
+
+    /// Scroll horizontally so that the cursor's column is in the middle, at
+    /// the left edge or at the right edge of the screen, depending on
+    /// `recenter_x_step`. A column wider than the screen stays left-aligned
+    /// (see [`Self::clamp_cursor`]).
+    fn recenter_horizontal(&mut self) {
+        let x = self.cursor.x as usize;
+        if x + 1 >= self.offsets.len() {
+            return;
+        }
+        let width = self.content_region.width().max(1);
+        let start = self.offsets[x];
+        let col_width = self.offsets[x + 1] - start - 1;
+        let base = match self.recenter_x_step {
+            0 => start + col_width / 2 - width / 2,
+            1 => start,
+            _ => start + col_width - width,
+        };
+        self.content_region.offset.x = base.max(0);
+        self.recenter_x_step = (self.recenter_x_step + 1) % 3;
+        self.propagate_content_base();
+    }
+
     fn propagate_content_base(&mut self) {
         self.row_header_region.offset = self.content_region.offset.with_x(0);
         self.col_header_region.offset = self.content_region.offset.with_y(0);
@@ -623,7 +692,15 @@ impl TablePanel {
     /// handled by the table panel itself.
     pub fn do_action(&mut self, action: TableAction) -> bool {
         use TableAction::*;
+        if action != Recenter {
+            self.recenter_step = 0;
+        }
+        if action != RecenterHorizontal {
+            self.recenter_x_step = 0;
+        }
         match action {
+            Recenter => self.recenter(),
+            RecenterHorizontal => self.recenter_horizontal(),
             Up => self.cursor += Point::new(-1, 0),
             Down => self.cursor += Point::new(1, 0),
             Left => self.cursor += Point::new(0, -1),
@@ -796,7 +873,7 @@ mod tests {
     use super::*;
     use crate::json_table::json_to_table;
 
-    fn panel(json: &str, size: Point) -> TablePanel {
+    fn json_panel(json: &str, size: Point) -> TablePanel {
         let mut p = TablePanel::new(10);
         p.resize(Region::new(Point::ZERO, size));
         p.update(json_to_table(&serde_json::from_str(json).unwrap(), 8), None);
@@ -807,7 +884,7 @@ mod tests {
     fn search_centers_rows_off_screen() {
         let rows: Vec<String> = (0..100).map(|i| format!("{{\"a\": {i}}}")).collect();
         // 11 rows of content below the column headers.
-        let mut p = panel(&format!("[{}]", rows.join(",")), Point::new(12, 30));
+        let mut p = json_panel(&format!("[{}]", rows.join(",")), Point::new(12, 30));
         let base = |p: &TablePanel| p.content_region.offset.y;
         p.show_match(Some((Point::new(50, 1), 1)));
         assert_eq!((p.cursor.y, base(&p)), (50, 45));
@@ -828,7 +905,7 @@ mod tests {
     #[test]
     fn search_scrolls_columns_only_as_far_as_necessary() {
         let cols: Vec<String> = (0..30).map(|i| format!("\"k{i:02}\": 12345")).collect();
-        let mut p = panel(&format!("[{{{}}}]", cols.join(",")), Point::new(5, 40));
+        let mut p = json_panel(&format!("[{{{}}}]", cols.join(",")), Point::new(5, 40));
         let width = p.content_region.width();
         // The column ends at the right edge, as when moving the cursor there.
         p.show_match(Some((Point::new(0, 15), 5)));
@@ -843,5 +920,121 @@ mod tests {
         assert_eq!(p.content_region.offset.x, base);
         p.show_match(Some((Point::new(0, 0), 3)));
         assert_eq!(p.content_region.offset.x, 0);
+    }
+
+    /// A panel showing `rows` rows of `cols` columns, 6 characters wide each.
+    fn panel(rows: usize, cols: usize, size: Point) -> TablePanel {
+        let row: serde_json::Map<String, serde_json::Value> = (0..cols)
+            .map(|c| (format!("c{c:04}"), serde_json::json!("xxxxxx")))
+            .collect();
+        let value = serde_json::Value::Array(vec![serde_json::Value::Object(row); rows]);
+        let mut p = TablePanel::new(50);
+        p.resize(Region::new(Point::ZERO, size));
+        p.update(json_to_table(&value, 8), None);
+        p
+    }
+
+    /// Perform `action` the way the app does: followed by `clamp_cursor`.
+    fn act(p: &mut TablePanel, action: TableAction) {
+        p.do_action(action);
+        p.clamp_cursor();
+    }
+
+    #[test]
+    fn recenter_cycles_center_top_bottom() {
+        let mut p = panel(100, 2, Point::new(12, 40));
+        let height = p.content_region.height();
+        for _ in 0..50 {
+            act(&mut p, TableAction::Down);
+        }
+        let y = p.cursor.y;
+        let expected = [y - height / 2, y, y - height + 1, y - height / 2];
+        for base in expected {
+            act(&mut p, TableAction::Recenter);
+            assert_eq!(p.cursor.y, y);
+            assert_eq!(p.content_region.offset.y, base);
+            assert_eq!(p.row_header_region.offset.y, base);
+        }
+    }
+
+    #[test]
+    fn recenter_restarts_after_other_actions() {
+        let mut p = panel(100, 2, Point::new(12, 40));
+        let height = p.content_region.height();
+        for _ in 0..50 {
+            act(&mut p, TableAction::Down);
+        }
+        act(&mut p, TableAction::Recenter);
+        act(&mut p, TableAction::Recenter);
+        act(&mut p, TableAction::Down);
+        act(&mut p, TableAction::Recenter);
+        assert_eq!(p.content_region.offset.y, p.cursor.y - height / 2);
+        act(&mut p, TableAction::Recenter);
+        act(&mut p, TableAction::RecenterHorizontal);
+        act(&mut p, TableAction::Recenter);
+        assert_eq!(p.content_region.offset.y, p.cursor.y - height / 2);
+        act(&mut p, TableAction::Recenter);
+        p.reset_recenter();
+        act(&mut p, TableAction::Recenter);
+        assert_eq!(p.content_region.offset.y, p.cursor.y - height / 2);
+    }
+
+    #[test]
+    fn recenter_near_the_start_stays_in_range() {
+        let mut p = panel(100, 2, Point::new(12, 40));
+        act(&mut p, TableAction::Down);
+        for _ in 0..3 {
+            act(&mut p, TableAction::Recenter);
+            assert_eq!(
+                p.content_region.offset.y,
+                if p.recenter_step == 2 { 1 } else { 0 }
+            );
+            assert_eq!(p.cursor.y, 1);
+        }
+    }
+
+    #[test]
+    fn recenter_horizontal_cycles_center_left_right() {
+        let mut p = panel(3, 30, Point::new(10, 40));
+        let width = p.content_region.width();
+        for _ in 0..15 {
+            act(&mut p, TableAction::Right);
+        }
+        let x = p.cursor.x as usize;
+        let start = p.offsets[x];
+        let col_width = p.offsets[x + 1] - start - 1;
+        let expected = [
+            start + col_width / 2 - width / 2,
+            start,
+            start + col_width - width,
+            start + col_width / 2 - width / 2,
+        ];
+        for base in expected {
+            act(&mut p, TableAction::RecenterHorizontal);
+            assert_eq!(p.cursor.x as usize, x);
+            assert_eq!(p.content_region.offset.x, base);
+            assert_eq!(p.col_header_region.offset.x, base);
+        }
+    }
+
+    #[test]
+    fn recenter_horizontal_keeps_wide_columns_left_aligned() {
+        let mut p = panel(3, 30, Point::new(10, 6));
+        act(&mut p, TableAction::Right);
+        let start = p.offsets[1];
+        assert!(p.offsets[2] - start - 1 > p.content_region.width());
+        for _ in 0..3 {
+            act(&mut p, TableAction::RecenterHorizontal);
+            assert_eq!(p.content_region.offset.x, start);
+        }
+    }
+
+    #[test]
+    fn recenter_on_empty_table() {
+        let mut p = TablePanel::new(50);
+        p.resize(Region::new(Point::ZERO, Point::new(10, 40)));
+        p.update(json_to_table(&serde_json::json!([]), 8), None);
+        act(&mut p, TableAction::Recenter);
+        act(&mut p, TableAction::RecenterHorizontal);
     }
 }

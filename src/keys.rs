@@ -3,6 +3,7 @@
 //! Keys are identified by the names curses' `keyname` function would give
 //! them, so that existing configuration files keep working.
 
+#[cfg(feature = "cli")]
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
 /// Human readable names for keys that are otherwise hard to write down.
@@ -15,6 +16,7 @@ pub const KEY_ALIASES: &[(&str, &str)] = &[
     ("C-e", "\x05"),
     ("C-a", "\x01"),
     ("C-k", "\x0b"),
+    ("C-l", "\x0c"),
     ("C-<delete>", "kDC5"),
     ("C-<backspace>", "\x08"),
     ("C-f", "\x06"),
@@ -47,6 +49,7 @@ pub fn reverse_alias(key: &str) -> &str {
         .map_or(key, |(alias, _)| alias)
 }
 
+#[cfg(feature = "cli")]
 /// The curses-style name of a key press, e.g. `a`, `\x07`, `KEY_UP`,
 /// `kRIT5` or `M-f`.
 pub fn key_name(event: &KeyEvent) -> Option<String> {
@@ -114,7 +117,7 @@ pub fn key_name(event: &KeyEvent) -> Option<String> {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "cli"))]
 mod tests {
     use super::*;
 
