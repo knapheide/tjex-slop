@@ -5,6 +5,7 @@ pub mod bindings;
 pub mod command_history;
 pub mod config;
 pub mod error;
+pub mod help;
 pub mod history;
 pub mod jq;
 pub mod json;
@@ -15,6 +16,9 @@ pub mod log;
 pub mod point;
 pub mod raw_view;
 pub mod screen;
+pub mod table_actions;
 pub mod table_panel;
+#[cfg(feature = "cli")]
 pub mod tempfiles;
 pub mod text_panel;
+pub mod xdg;

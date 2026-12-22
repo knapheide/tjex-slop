@@ -1,4 +1,5 @@
-//! User configuration (`~/.config/tjex/config.toml`).
+//! User configuration (`$XDG_CONFIG_HOME/tjex/config.toml`, by default
+//! `~/.config/tjex/config.toml`).
 
 use std::fs;
 use std::io::Write;
@@ -13,6 +14,13 @@ use crate::error::{Result, TjexError};
 use crate::json::dumps_str;
 use crate::keys::reverse_alias;
 use crate::screen::Color;
+
+/// The default `jq_command`. Packagers can change it at build time, e.g. the
+/// nix flake builds tjex with `TJEX_DEFAULT_JQ_COMMAND=jaq`.
+pub const DEFAULT_JQ_COMMAND: &str = match option_env!("TJEX_DEFAULT_JQ_COMMAND") {
+    Some(command) => command,
+    None => "jq",
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
@@ -75,7 +83,7 @@ impl Default for Config {
             append_history_command: "atuin history end --exit 0 -- $(atuin history start -- {})"
                 .to_string(),
             start_at_prompt: false,
-            jq_command: "jq".to_string(),
+            jq_command: DEFAULT_JQ_COMMAND.to_string(),
             highlight_background: Color::Ansi(236),
         }
     }

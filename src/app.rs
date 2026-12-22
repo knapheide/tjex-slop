@@ -10,16 +10,15 @@ use crate::bindings::{FunctionInfo, KeyBindings};
 use crate::command_history::CommandHistory;
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
-use crate::jq::{
-    Jq, JqResult, PENDING_MESSAGE, append_filter, append_selector, key_to_selector,
-    keys_to_selector, standalone_selector,
-};
-use crate::json::{dumps, dumps_str};
+use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
+use crate::jq::{Jq, JqResult, PENDING_MESSAGE, append_selector, keys_to_selector};
+use crate::json::dumps;
 use crate::json_table::TableKey;
 use crate::log;
 use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
 use crate::screen::{A_DIM, Region, Screen};
+use crate::table_actions::{KeepCursor, rewrite_prompt, rewrites_prompt};
 use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
 use crate::text_panel::{PromptAction, PromptEdit, TextEditPanel, TextPanel, prompt_bindings};
 
@@ -49,6 +48,7 @@ pub enum GlobalAction {
     AddToHistory,
     Reload,
     ToggleRawView,
+    Help,
 }
 
 pub fn global_bindings() -> KeyBindings<GlobalAction> {
@@ -85,6 +85,12 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         ),
         ToggleRawView,
     );
+    b.add(
+        &["?", "KEY_F(1)", "M-?"],
+        "help",
+        Some("Show the hotkeys that are available right now"),
+        Help,
+    );
     b
 }
 
@@ -95,12 +101,13 @@ pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
         ("prompt", prompt_bindings().info()),
         ("table", table_bindings().info()),
         ("raw_view", raw_view_bindings().info()),
+        ("help", help_bindings().info()),
     ]
 }
 
 /// The hotkey tables as included in the README.
 pub fn hotkey_table() -> String {
-    let [global, prompt, table, raw_view]: [_; 4] = default_bindings_info()
+    let [global, prompt, table, raw_view, help]: [_; 5] = default_bindings_info()
         .into_iter()
         .map(|(_, info)| info)
         .collect::<Vec<_>>()
@@ -111,6 +118,7 @@ pub fn hotkey_table() -> String {
         ("In Prompt", prompt),
         ("In Table", table),
         ("In Raw View", raw_view),
+        ("In Help", help),
     ])
 }
 
@@ -163,6 +171,9 @@ pub struct Tjex {
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
     raw_view_bindings: KeyBindings<RawViewAction>,
+    help_bindings: KeyBindings<HelpAction>,
+    /// The help overlay, while it is open.
+    help: Option<HelpOverlay>,
 }
 
 impl Tjex {
@@ -199,10 +210,17 @@ impl Tjex {
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
             raw_view_bindings: raw_view_bindings(),
+            help_bindings: help_bindings(),
+            help: None,
         };
         tjex.table.highlight_background = tjex.config.highlight_background;
         tjex.apply_config_bindings()?;
         Ok(tjex)
+    }
+
+    /// Set how the tjex builtins are made available to jq filters.
+    pub fn set_jq_prelude(&mut self, prelude: crate::jq::Prelude) {
+        self.jq.set_prelude(prelude);
     }
 
     fn apply_config_bindings(&mut self) -> Result<()> {
@@ -213,6 +231,7 @@ impl Tjex {
                     "prompt" => self.prompt_bindings.bind(key, function),
                     "table" => self.table_bindings.bind(key, function),
                     "raw_view" => self.raw_view_bindings.bind(key, function),
+                    "help" => self.help_bindings.bind(key, function),
                     _ => Err(format!("Unknown panel {panel:?}")),
                 };
                 result.map_err(|e| TjexError::new(format!("bindings.{panel}: {e}")))?;
@@ -237,6 +256,9 @@ impl Tjex {
         let h = self.status_detail_height;
         self.status_detail
             .resize(screen.sub(Point::new(size.y - 2 - h, 0), Point::new(h, size.x)));
+        if let Some(help) = &mut self.help {
+            help.resize(screen.sub(Point::ZERO, Point::new(size.y - 2, size.x)));
+        }
     }
 
     pub fn set_status(&mut self, msg: &str) {
@@ -298,14 +320,6 @@ impl Tjex {
         self.table.active = active == Active::Table;
         self.prompt.active = active == Active::Prompt;
         self.raw_view.active = active == Active::RawView;
-    }
-
-    fn prompt_append(&mut self, command: &str, cursor: Option<TableState>) {
-        let new_prompt = append_filter(&self.prompt.content(), command);
-        if let Some(cursor) = cursor {
-            self.table_cursor_history.insert(new_prompt.clone(), cursor);
-        }
-        self.prompt.set_content(&new_prompt);
     }
 
     fn append_history(&self) -> Event {
@@ -397,6 +411,7 @@ impl Tjex {
             GlobalAction::Redo => self.prompt.redo(),
             GlobalAction::AddToHistory => return Ok(Some(self.append_history())),
             GlobalAction::Reload => self.jq.update(&self.prompt.content(), true),
+            GlobalAction::Help => self.open_help(),
         }
         Ok(None)
     }
@@ -428,22 +443,11 @@ impl Tjex {
         if self.table.do_action(action) {
             return Ok(None);
         }
-        let not_iterable = || TjexError::new("Not an array or object");
         match action {
             CopyContent => {
                 let value = self.jq.run_plain(None)?;
                 self.config.do_copy(&dumps(&value))?;
                 return Ok(Some(Event::Status("Copied.".to_string())));
-            }
-            EnterCell => {
-                let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
-                self.prompt
-                    .set_content(&append_selector(&self.prompt.content(), &selector));
-            }
-            EnterRow => {
-                let selector = keys_to_selector(&[self.table.row_key()?]);
-                self.prompt
-                    .set_content(&append_selector(&self.prompt.content(), &selector));
             }
             CopyCellContent => {
                 let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
@@ -456,70 +460,26 @@ impl Tjex {
                     .run_plain(Some(&append_selector(command, &selector)))?;
                 return self.copy_json(&value);
             }
-            ExpandRow => {
-                let key = self.table.row_key()?;
-                let filter = format!("expand({})", key_json(key).ok_or_else(not_iterable)?);
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            ExpandCol => {
-                let key = self.table.col_key()?;
-                let filter = format!(
-                    "map_values(expand({}))",
-                    key_json(key).ok_or_else(not_iterable)?
-                );
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            ExpandAllRows => {
-                self.prompt_append("expand_all", Some(self.table.state()));
-            }
-            ExpandAllCols => {
-                self.prompt_append("map_values(expand_all)", Some(self.table.state()));
-            }
-            DeleteRow => {
-                let key = self.table.row_key()?;
-                let filter = format!("delkey({})", key_json(key).ok_or_else(not_iterable)?);
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            DeleteCol => {
-                let key = self.table.col_key()?;
-                let filter = format!(
-                    "map_values(delkey({}))",
-                    key_json(key).ok_or_else(not_iterable)?
-                );
-                self.prompt_append(&filter, Some(self.table.state()));
-            }
-            SelectCol => {
-                let key = self.table.col_key()?;
-                if *key == TableKey::Undefined {
-                    return Err(not_iterable());
-                }
-                let filter = format!("map_values({})", standalone_selector(&key_to_selector(key)));
-                self.prompt_append(&filter, Some(self.table.state().row_only()));
-            }
-            SortByCol => {
-                if !matches!(self.table.row_key()?, TableKey::Int(_)) {
-                    return Err(TjexError::new("Not an array"));
-                }
-                let key = self.table.col_key()?;
-                if *key == TableKey::Undefined {
-                    self.prompt
-                        .set_content(&append_filter(&self.prompt.content(), "sort"));
-                } else {
-                    let filter = format!("sort_by({})", standalone_selector(&key_to_selector(key)));
-                    self.prompt_append(&filter, Some(self.table.state().col_only()));
-                }
-            }
-            TransposeData => {
-                // The data cell (r, c) moves to (c, r). Column 0 holds the
-                // row summaries and is not data, so the indices shift by one.
+            action if rewrites_prompt(action) => {
+                let (row, col) = (self.table.row_key()?, self.table.col_key()?);
+                let rewrite = rewrite_prompt(action, &self.prompt.content(), row, col)?;
                 let state = self.table.state();
-                let cursor = Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1);
-                let state = TableState {
-                    cursor,
-                    content_base: Point::ZERO,
-                    ..state
+                let state = match rewrite.keep_cursor {
+                    KeepCursor::Nothing => None,
+                    KeepCursor::All => Some(state),
+                    KeepCursor::Row => Some(state.row_only()),
+                    KeepCursor::Col => Some(state.col_only()),
+                    KeepCursor::Transposed => Some(TableState {
+                        cursor: Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1),
+                        content_base: Point::ZERO,
+                        ..state
+                    }),
                 };
-                self.prompt_append("transp", Some(state));
+                if let Some(state) = state {
+                    self.table_cursor_history
+                        .insert(rewrite.prompt.clone(), state);
+                }
+                self.prompt.set_content(&rewrite.prompt);
             }
             _ => unreachable!("handled by TablePanel::do_action"),
         }
@@ -549,6 +509,51 @@ impl Tjex {
             _ => unreachable!("handled by RawViewPanel::do_action"),
         }
         Ok(None)
+    }
+
+    /// Open the help overlay with the hotkeys of the active panel and the
+    /// global hotkeys that reach their function from it.
+    fn open_help(&mut self) {
+        let (name, panel) = match self.active {
+            Active::Table => ("Table", self.table_bindings.info()),
+            Active::Prompt => ("Prompt", self.prompt_bindings.info()),
+            Active::RawView => ("Raw View", self.raw_view_bindings.info()),
+        };
+        let (panel, global) =
+            available_bindings(panel, self.bindings.info(), self.active == Active::Prompt);
+        let footer = self
+            .help_bindings
+            .info()
+            .into_iter()
+            .find(|f| f.name == "close")
+            .and_then(|f| f.keys.first().map(|k| format!("{}: close", display_key(k))))
+            .unwrap_or_default();
+        self.help = Some(HelpOverlay::new(
+            "Hotkeys",
+            &footer,
+            &[(name, panel), ("Global", global)],
+        ));
+        self.resize();
+    }
+
+    /// Handle a key press while the help overlay is open. Keys that the help
+    /// bindings don't know only work if they are bound to `help` (closes the
+    /// overlay) or `quit` globally. Returns true if tjex should quit.
+    fn help_handle_key(&mut self, key: &str) -> bool {
+        let Some(help) = &mut self.help else {
+            return false;
+        };
+        match self.help_bindings.get(key) {
+            Some(HelpAction::Close) => self.help = None,
+            Some(action) => help.do_action(action),
+            None => match self.bindings.get(key) {
+                Some(GlobalAction::Help) => self.help = None,
+                Some(GlobalAction::Quit) => return true,
+                _ if key == "KEY_RESIZE" => self.resize(),
+                _ => {}
+            },
+        }
+        false
     }
 
     /// Let the active panel handle a key press.
@@ -582,8 +587,28 @@ impl Tjex {
         }
     }
 
+    /// Whether `key` is bound to a recenter action in the active panel. Any
+    /// other key starts the recenter cycles over.
+    fn is_recenter_key(&self, key: &str) -> bool {
+        match self.active {
+            Active::Table => matches!(
+                self.table_bindings.get(key),
+                Some(TableAction::Recenter | TableAction::RecenterHorizontal)
+            ),
+            Active::RawView => self.raw_view_bindings.get(key) == Some(RawViewAction::Recenter),
+            Active::Prompt => false,
+        }
+    }
+
     /// Handle a key press. Returns true if tjex should quit.
     fn handle_key(&mut self, key: String) -> Result<bool> {
+        if self.help.is_some() {
+            return Ok(self.help_handle_key(&key));
+        }
+        if !self.is_recenter_key(&key) {
+            self.table.reset_recenter();
+            self.raw_view.reset_recenter();
+        }
         let Some(event) = self.panel_handle_key(key)? else {
             return Ok(false);
         };
@@ -635,6 +660,9 @@ impl Tjex {
             );
             region.putstr(screen, Point::ZERO, &text, A_DIM);
         }
+        if let Some(help) = &self.help {
+            help.draw(screen);
+        }
     }
 
     pub fn run(&mut self, ui: &mut dyn Ui) -> i32 {
@@ -671,15 +699,6 @@ impl Tjex {
 
             ui.idle();
         }
-    }
-}
-
-/// JSON representation of a key, as used in `expand(...)`.
-fn key_json(key: &TableKey) -> Option<String> {
-    match key {
-        TableKey::Undefined => None,
-        TableKey::Int(i) => Some(i.to_string()),
-        TableKey::Str(s) => Some(dumps_str(s)),
     }
 }
 

@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 940 330" width="940" height="330" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14">
+  <title>tjex in the browser: how the page, the worker and the WebAssembly module fit together</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <rect width="940" height="330" rx="8" fill="#ffffff"/>
+
+  <!-- groups -->
+  <rect x="10" y="14" width="420" height="302" rx="8" fill="none" stroke="#9aa5b1" stroke-dasharray="5 4"/>
+  <text x="22" y="32" font-size="12" fill="#5f6b7a">page (main thread)</text>
+  <rect x="470" y="14" width="460" height="302" rx="8" fill="none" stroke="#9aa5b1" stroke-dasharray="5 4"/>
+  <text x="482" y="32" font-size="12" fill="#5f6b7a">Web Worker (restarted to cancel a slow filter)</text>
+
+  <!-- boxes -->
+  <g stroke="#3b4a5a" stroke-width="1.5">
+    <rect x="30" y="50" width="180" height="90" rx="6" fill="#eef2f7"/>
+    <rect x="30" y="206" width="380" height="90" rx="6" fill="#e3effd"/>
+    <rect x="490" y="50" width="420" height="246" rx="6" fill="#e3effd"/>
+    <rect x="510" y="110" width="170" height="166" rx="6" fill="#e6f4ea"/>
+    <rect x="720" y="110" width="170" height="166" rx="6" fill="#fff4e0"/>
+  </g>
+  <g text-anchor="middle" fill="#1f2933">
+    <text x="120" y="84" font-weight="600">index.html</text>
+    <text x="120" y="104" font-size="12" fill="#5f6b7a">table, raw view, prompt,</text>
+    <text x="120" y="120" font-size="12" fill="#5f6b7a">sidebar (JavaScript)</text>
+
+    <text x="220" y="238" font-weight="600">tjex_web.wasm: editor instance</text>
+    <text x="220" y="258" font-size="12" fill="#5f6b7a">key names → KeyBindings, prompt as TextEditPanel</text>
+    <text x="220" y="276" font-size="12" fill="#5f6b7a">answers every key press at once</text>
+
+    <text x="700" y="76" font-weight="600">tjex_web.wasm: data instance</text>
+    <text x="700" y="95" font-size="12" fill="#5f6b7a">tjex_call(json) → json</text>
+
+    <text x="595" y="140" font-weight="600">jaq</text>
+    <text x="595" y="162" font-size="12" fill="#5f6b7a">jaq-core, jaq-std,</text>
+    <text x="595" y="178" font-size="12" fill="#5f6b7a">jaq-json</text>
+    <text x="595" y="206" font-size="12" fill="#5f6b7a">runs the filter, with</text>
+    <text x="595" y="222" font-size="12" fill="#5f6b7a">jq/tjex.jq prepended</text>
+
+    <text x="805" y="140" font-weight="600">tjex core</text>
+    <text x="805" y="162" font-size="12" fill="#5f6b7a">json_to_table</text>
+    <text x="805" y="178" font-size="12" fill="#5f6b7a">JsonCellFormatter</text>
+    <text x="805" y="194" font-size="12" fill="#5f6b7a">RawDoc</text>
+    <text x="805" y="210" font-size="12" fill="#5f6b7a">rewrite_prompt</text>
+    <text x="805" y="250" font-size="11" fill="#5f6b7a">default-features = false</text>
+  </g>
+
+  <!-- arrows -->
+  <g stroke="#444" stroke-width="1.5" fill="none" marker-end="url(#arrow)">
+    <line x1="210" y1="76" x2="488" y2="76"/>
+    <line x1="490" y1="116" x2="212" y2="116"/>
+    <line x1="100" y1="140" x2="100" y2="204"/>
+    <line x1="150" y1="206" x2="150" y2="142"/>
+    <line x1="680" y1="193" x2="718" y2="193"/>
+  </g>
+
+  <!-- labels -->
+  <g font-size="12" fill="#1f2933">
+    <text x="349" y="68" text-anchor="middle">postMessage: load, run, rows, …</text>
+    <text x="349" y="132" text-anchor="middle">JSON responses</text>
+    <text x="94" y="177" text-anchor="end">key, prompt_*</text>
+    <text x="158" y="177">editor state,</text>
+    <text x="158" y="192">actions</text>
+    <text x="699" y="186" text-anchor="middle" font-size="11">values</text>
+  </g>
+</svg>

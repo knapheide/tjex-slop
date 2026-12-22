@@ -2,6 +2,10 @@
 
 Navigate through complex json files by interactively building up a [jq](https://jqlang.org) filter.
 
+**[▶ Try it in your browser with example data][try]**: nothing to install, and the data stays in the page (see [web/](web/README.md)).
+
+[try]: https://knapheide.github.io/tjex-slop/#s=fZTdbqMwEIVfBc01IEOBJL5rVamVNv2R2lWlraOVC9OUjWOztunPRjxHH2hfbGWn3RCa5C5imDnfnDNkBc9AkxAkXyJQMHzZCIx_GSUhhMdaWNRAIYYQjGh1A_SRC4O-hAbo_Wp3p8VXCxRWDJSuUBsG9J7JYMWgrhjQhJAkZFC2xqolagaUwXHFGYQMGsFLrPyjlKRFlCQRSdcV7putbjFkYJXlggGdFHEaMqgtLj9lAidkFq0fcn55Fp18jnCw_umJ5sYET7Wcoy_8tm-Oy01qZW1_Nrou3ZtZnDstPl_PhgfX5zsqpTSDmftVe-UVA4GSAS1IyODFNZOuC4c815fT6Or4W5SRgmwzXfFF0HCJIsjI3_eP6gfYkCsdbWEpvtjHsoHZRXM2_R7dRWk-QLlTqgrmosVDDON40jenJy9bIbqZV-tFng4jP9O8xL2h5_3Q12e3ST1L4yI_FPvJ9Da6GEfZYLFzfA0elLDBxbi3Wupd2lqOxP4YNhYv0eq69E1_alnutjtzcxzveIfXN9fRdZIOgG64rBreoA7-1z6Y8q9I4y0i7o6xfsYtlN3WHw2tn9ayNXutnxz43ookLrycKVUrLQMakTg5FMXN9DTKhhd2qvkL6sCIusIwMOrRRqVQpn9w2dCAJI-zLQcqP2RPFDnpvhqRDY244HrONdp9XiRb_z3O3Z4XpL-2g5DKrtcruSxRCKyCh7dgI9gxOQuZ9NfE17T42ihtB6pH5JZMKCGUkB9e_xm1qZXby0f5hOXCtEu30zjLilGWkdHRiEzyPCmSvOugm3X_AA
+
 ![demo gif](demo/demo.gif)
 
 ## Usage
@@ -22,7 +26,8 @@ Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
-For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` which is automatically generated upon first invocation of tjex.
+Press `?` (or `F1` / `M-?`, which also work in the prompt) to show an overlay with the hotkeys that are available right now.
+For a full list of hotkeys, look at the example configuration in `~/.config/tjex/config.toml` (or `$XDG_CONFIG_HOME/tjex/config.toml`) which is automatically generated upon first invocation of tjex.
 
 ## Installation
 
@@ -45,6 +50,52 @@ or, from a local checkout:
 cargo install --path .
 ```
 
+### In the browser
+
+`web/` builds a single self-contained HTML file that runs tjex (with jaq instead of jq) entirely in the browser, via WebAssembly.
+Try it at <https://knapheide.github.io/tjex-slop/>, or see [web/README.md](web/README.md).
+
+### With nix
+
+The flake's package comes with [jaq](https://github.com/01mf02/jaq) and uses it by default.
+A jaq that is already on your `PATH` takes precedence.
+To use jq (or gojq) instead, install it and set `jq_command = "jq"` in the config.
+
+Run tjex without installing it:
+
+```shell
+nix run github:knapheide/tjex -- example.json
+```
+
+With [home-manager](https://github.com/nix-community/home-manager), add the flake as an input `tjex` and use its module:
+
+```nix
+imports = [ inputs.tjex.homeManagerModules.default ];
+programs.tjex = {
+  enable = true;
+  settings.start_at_prompt = true; # written to config.toml
+};
+```
+
+### Using the tjex builtins in plain jq
+
+Filters built by tjex can use its builtins, e.g. `expand("a")` from the expand hotkeys.
+They live in the jq module [`jq/tjex.jq`](jq/tjex.jq), which works with jq, jaq and gojq.
+tjex keeps an up-to-date copy in `~/.local/share/tjex/tjex.jq` (or `$XDG_DATA_HOME/tjex/tjex.jq`), so linking that into jq's module directory makes it available everywhere and keeps it in sync with tjex:
+
+```shell
+mkdir -p ~/.jq && ln -sf ~/.local/share/tjex/tjex.jq ~/.jq/tjex.jq
+```
+
+```shell
+jq 'include "tjex"; expand("a")' example.json
+```
+
+This needs `~/.jq` to be a directory.
+If you use `~/.jq` as a file instead, pass the directory explicitly: `jq -L ~/.local/share/tjex 'include "tjex"; …'`.
+`tjex --print-module` prints the module, if you would rather keep your own copy.
+tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-manager module links the module to `~/.jq/tjex.jq` instead.
+
 ## Hotkeys
 
 ### Global
@@ -57,6 +108,7 @@ cargo install --path .
 | `M-\n` | add_to_history | Append tjex call with current command to shell's history |
 | `g` <br> `C-g` | reload | Re-run the current filter. |
 | `\t` | toggle_raw_view | Toggle the raw view: the output of the current filter as pretty-printed json, or as plain text if it is a single string. The scroll position is remembered per jq filter.  |
+| `?` <br> `KEY_F(1)` <br> `M-?` | help | Show the hotkeys that are available right now |
 
 ### In Prompt
 | Key | Function | Description |
@@ -92,6 +144,8 @@ cargo install --path .
 | `M->` | last_row | Jump to last row |
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
+| `C-l` | recenter | Scroll so that the selected row is in the middle of the screen. Repeat to move it to the top, then to the bottom.  |
+| `M-l` | recenter_horizontal | Scroll so that the selected column is in the middle of the screen. Repeat to move it to the left edge, then to the right edge.  |
 | `KEY_END` <br> `C-e` | last_col | Jump to last column |
 | `KEY_HOME` <br> `C-a` | first_col | Jump to first column |
 | `l` | full_width | Toggle: rendering all cells with their full width vs. max_cell_width |
@@ -126,13 +180,27 @@ cargo install --path .
 | `M->` | last_line | Jump to last line |
 | `KEY_NPAGE` | next_page |  |
 | `KEY_PPAGE` | prev_page |  |
+| `C-l` | recenter | Scroll so that the cursor line is in the middle of the screen. Repeat to move it to the top, then to the bottom.  |
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
 | `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
 
+### In Help
+| Key | Function | Description |
+| --- | --- | --- |
+| `KEY_UP` <br> `p` <br> `C-p` | up |  |
+| `KEY_DOWN` <br> `n` <br> `C-n` | down |  |
+| `KEY_NPAGE` | next_page |  |
+| `KEY_PPAGE` | prev_page |  |
+| `M-<` <br> `KEY_HOME` | first | Jump to the top |
+| `M->` <br> `KEY_END` | last | Jump to the bottom |
+| `ESC` <br> `q` <br> `?` <br> `KEY_F(1)` <br> `M-?` | close | Close the help overlay |
+
 ## Configuration
 
-The default location for the configuration file is `~/.config/tjex/config.toml`.
+The default location for the configuration file is `$XDG_CONFIG_HOME/tjex/config.toml`, or `~/.config/tjex/config.toml` if `XDG_CONFIG_HOME` is not set.
+If that file does not exist but `~/.config/tjex/config.toml` does, the latter is used.
+A different file can be given with `--config`.
 An example configuration is automatically created when tjex is run for the first time.
 
 ### Key bindings
