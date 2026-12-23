@@ -24,6 +24,7 @@ Use `ESC` or `C-_` to undo prompt changes, i.e. to navigate back up the hierarch
 The prompt accepts any valid jq filters.
 Changes are immediately reflected in the table panel.
 `<tab>` toggles the raw view, which shows the output of the current filter as scrollable, highlighted json (or as plain text, if it is a single string).
+`C-s` (or `/`) searches the table or raw view for plain text as you type, `C-r` backwards, like Emacs' incremental search.
 When you are done, exit with `C-q` or `q` (`q` only outside the prompt).
 
 Press `?` (or `F1` / `M-?`, which also work in the prompt) to show an overlay with the hotkeys that are available right now.
@@ -168,6 +169,8 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `t` | transpose | Toggle: show the rows as columns and the columns as rows. Remembered per jq filter. The filter is not changed, and row and column actions still act on the rows and columns of the data.  |
 | `T` | transpose_data | Transpose the data by appending transp to the jq prompt: .[r][c] becomes .[c][r]. Missing cells become null in arrays.  |
 | `h` | highlight_cross | Toggle: highlight the row and column of the selected cell with the background color highlight_background.  |
+| `C-s` <br> `/` | search_forward | Search forward for plain text in the cells and headers, as you type. Upper and lower case match each other unless the text contains an uppercase letter.  |
+| `C-r` | search_backward | Search backward for plain text in the cells and headers, as you type. |
 
 ### In Raw View
 | Key | Function | Description |
@@ -184,6 +187,17 @@ tjex from the nix flake does not write `~/.local/share/tjex/tjex.jq`; its home-m
 | `KEY_HOME` <br> `C-a` | first_col | Scroll back to the start of the lines |
 | `\n` | enter | Enter the value under the cursor by appending its selector to jq prompt |
 | `M-w` | copy_content | Copy the content as shown to clipboard: pretty-printed json, or the plain value of a string.  |
+| `C-s` <br> `/` | search_forward | Search forward for plain text, as you type. Upper and lower case match each other unless the text contains an uppercase letter.  |
+| `C-r` | search_backward | Search backward for plain text, as you type. |
+
+### While Searching
+| Key | Function | Description |
+| --- | --- | --- |
+| `C-s` | next | Jump to the next match. With an empty search string, search for the previous search string again. After a failed search, start over from the top.  |
+| `C-r` | prev | Jump to the previous match. With an empty search string, search for the previous search string again. After a failed search, start over from the bottom.  |
+| `\n` | accept | End the search, leaving the cursor at the match |
+| `C-g` <br> `ESC` | cancel | If the search is failing, remove the characters that don't match. Otherwise end the search and move the cursor back to where it started.  |
+| `KEY_BACKSPACE` | delete_char | Undo the last step: remove the last character, or go back to the previous match |
 
 ### In Help
 | Key | Function | Description |
@@ -249,7 +263,6 @@ The hotkey tables above are checked by `cargo test` as well; regenerate them wit
 * Per-panel dirty flag
 * Status message animation (for pending jq process)
 * Nix flake
-* Plain-text search in table
 * Handle large data sets more gracefully.
   Getting unusably slow is fine, but tjex should never lock up or run out of memory.
   * Option to abort switch from prompt to table.

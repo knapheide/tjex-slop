@@ -277,6 +277,14 @@ pub fn dumps(v: &Value) -> String {
     out
 }
 
+/// The text to copy for a value: the plain value of a string, otherwise json.
+pub fn copy_text(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        v => dumps(v),
+    }
+}
+
 fn dumps_into(v: &Value, out: &mut String) {
     match v {
         Value::Null => out.push_str("null"),

@@ -1,477 +1,58 @@
 //! tjex in the browser.
 //!
-//! The tjex core (table building, column formatting, and turning table
-//! actions into jq filters) and jaq, compiled to WebAssembly. The page talks
-//! to it through one function, [`tjex_call`], which takes a JSON request and
-//! returns a JSON response (see [`Request`]).
+//! The tjex core and jaq, compiled to WebAssembly. The page talks to it
+//! through one function, [`tjex_call`], which takes a JSON request and returns
+//! a JSON response (see [`Request`]).
 //!
 //! The page uses two instances of the module: one in a Web Worker for the
-//! data (`load`, `run`, ...), which can be killed and restarted to cancel a
-//! slow filter, and one on the page itself for the prompt editor and key
-//! handling (`key`, `prompt_*`), which must answer every key press at once.
+//! data (see [`data`]), which can be killed and restarted to cancel a slow
+//! filter, and one on the page itself for the session (see [`page`]): the
+//! prompt, key handling, cursors and what is remembered per filter.
 
-mod editor;
+mod data;
 mod jaq;
+mod page;
 
 use std::cell::RefCell;
-use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use tjex::jq::{append_selector, keys_to_selector};
-use tjex::json_table::{IntFormat, Table, TableCell, TableKey, json_to_table};
-use tjex::point::Point;
-use tjex::raw_view::RawDoc;
-use tjex::screen::{A_BOLD, A_NORMAL, Attr, Region, Screen};
-use tjex::table_actions::{KeepCursor, rewrite_prompt};
-use tjex::table_panel::{TableAction, outer_keys_arrow};
-
-/// Same default as the terminal version's `float_precision`.
-const FLOAT_PRECISION: i32 = 8;
-
-/// How the table is shown. The page owns this; it is sent with every
-/// request that depends on it.
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-pub struct View {
-    #[serde(default)]
-    pub int_format: IntFmt,
-    #[serde(default)]
-    pub transposed: bool,
-    /// `None` shows cells in full width.
-    pub max_cell_width: Option<i32>,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
-pub enum IntFmt {
-    #[default]
-    Decimal,
-    HexSigned,
-    HexTwosComplement,
-}
-
-impl From<IntFmt> for IntFormat {
-    fn from(f: IntFmt) -> IntFormat {
-        match f {
-            IntFmt::Decimal => IntFormat::Decimal,
-            IntFmt::HexSigned => IntFormat::HexSigned,
-            IntFmt::HexTwosComplement => IntFormat::HexTwosComplement,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(tag = "op", rename_all = "snake_case")]
-pub enum Request {
-    /// Set the input: the text of each file.
-    Load {
-        files: Vec<String>,
-        #[serde(default)]
-        slurp: bool,
-    },
-    /// Run a filter and show its output as a table.
-    Run { filter: String, view: View },
-    /// Layout of the current table.
-    Layout { view: View },
-    /// Rendered rows `start..start + count` of the current table.
-    Rows {
-        view: View,
-        start: usize,
-        count: usize,
-    },
-    /// Apply a table action at a cell (screen coordinates) to the prompt.
-    Rewrite {
-        action: String,
-        prompt: String,
-        view: View,
-        row: usize,
-        col: usize,
-    },
-    /// The JSON value of a cell (screen coordinates) and the filter that
-    /// selects it.
-    Cell {
-        prompt: String,
-        view: View,
-        row: usize,
-        col: usize,
-    },
-    /// The latest output as compact JSON, as `copy_content` (`M-w`) copies
-    /// it in the terminal's table.
-    Output,
-    /// Lines `start..start + count` of the raw view of the latest output.
-    RawLines { start: usize, count: usize },
-    /// The raw view's content as text, for copying.
-    RawText,
-    /// `prompt` with the selector of the value on `line` of the raw view
-    /// appended (like `enter` in the terminal's raw view), or `null` for
-    /// the root and for a plain string.
-    RawEnter { prompt: String, line: usize },
-    /// A key press, by its curses-style name, in the prompt, the table or
-    /// the raw view
-    /// (see [`editor::Editor::key`]).
-    Key {
-        panel: editor::Panel,
-        key: String,
-        text: Option<String>,
-    },
-    /// Insert pasted text into the prompt.
-    PromptInsert { text: String },
-    /// Replace the prompt, recording the change in its history.
-    PromptSet { text: String },
-    /// Move the prompt's cursor.
-    PromptCursor { cursor: usize },
-    /// The prompt's text and cursor.
-    PromptState,
-    /// The default key bindings, per panel.
-    Hotkeys,
-    /// Run a function from the hotkey list by name (see
-    /// [`editor::Editor::call`]).
-    Call { panel: String, name: String },
-}
-
-/// Whether two views show the same table (cell widths are applied when
-/// drawing).
-fn same_table(a: View, b: View) -> bool {
-    a.int_format == b.int_format && a.transposed == b.transposed
-}
-
-/// Draw `cell` like the terminal version does, and read it back as styled
-/// spans.
-fn render(
-    screen: &mut Screen,
-    table: &Table,
-    view: View,
-    formatter: usize,
-    cell: &TableCell,
-    attr: Attr,
-    force_left: bool,
-) -> Vec<Span> {
-    let f = &table.col_formatters[formatter];
-    let width = f.final_width(view.max_cell_width).max(1);
-    let size = Point::new(1, width);
-    if screen.size() != size {
-        screen.resize(size);
-    }
-    screen.erase();
-    let region = Region::new(Point::ZERO, size);
-    f.draw(
-        cell,
-        screen,
-        &region,
-        Point::ZERO,
-        view.max_cell_width,
-        attr,
-        force_left,
-    );
-    let mut spans: Vec<Span> = Vec::new();
-    for c in &screen.rows()[0] {
-        let s = style(c.attr);
-        match spans.last_mut() {
-            Some(Span(text, last)) if *last == s => text.push(c.ch),
-            _ => spans.push(Span(c.ch.to_string(), s)),
-        }
-    }
-    // Trailing blanks carry no information.
-    if let Some(Span(text, 0)) = spans.last_mut() {
-        let trimmed = text.trim_end().len();
-        text.truncate(trimmed);
-        if text.is_empty() {
-            spans.pop();
-        }
-    }
-    spans
-}
-
-/// Text with a style, as `[text, style]`. `style` packs the attribute flags
-/// (bit 0 bold, 1 dim, 2 underline, 3 reverse) and the foreground color
-/// (`style >> 4`: 0 for none, else 1 red, 2 green, 3 yellow, 4 blue,
-/// 5 magenta).
-#[derive(Serialize)]
-pub struct Span(String, u8);
-
-fn style(attr: Attr) -> u8 {
-    (attr.flags & 0x0f) | (attr.fg.unwrap_or(0).min(15) << 4)
-}
-
-#[derive(Default)]
-struct Session {
-    editor: editor::Editor,
-    inputs: Vec<jaq_json::Val>,
-    /// The output shown as a table.
-    data: Option<Arc<RawDoc>>,
-    /// The latest output, for the raw view: `data`, or a later `null`.
-    doc: Option<Arc<RawDoc>>,
-    /// The current output as a table, untransposed and in decimal.
-    table: Option<Table>,
-    /// `table` as shown for a view.
-    shown: Option<(View, Table)>,
-    screen: Screen,
-}
 
 type Response = Result<Value, String>;
 
-impl Session {
-    fn handle(&mut self, request: Request) -> Response {
-        match request {
-            Request::Load { files, slurp } => {
-                self.inputs = jaq::parse_inputs(&files, slurp)?;
-                self.data = None;
-                self.doc = None;
-                self.table = None;
-                self.shown = None;
-                Ok(json!({ "inputs": self.inputs.len() }))
-            }
-            Request::Run { filter, view } => self.run(&filter, view),
-            Request::Layout { view } => self.layout(view),
-            Request::Rows { view, start, count } => self.rows(view, start, count),
-            Request::Rewrite {
-                action,
-                prompt,
-                view,
-                row,
-                col,
-            } => {
-                let action = parse_action(&action)?;
-                let (row, col) = self.data_keys(view, row, col)?;
-                let rewrite = rewrite_prompt(action, &prompt, &row, &col).map_err(|e| e.msg)?;
-                let keep = match rewrite.keep_cursor {
-                    KeepCursor::Nothing => "nothing",
-                    KeepCursor::All => "all",
-                    KeepCursor::Row => "row",
-                    KeepCursor::Col => "col",
-                    KeepCursor::Transposed => "transposed",
-                };
-                Ok(json!({ "prompt": rewrite.prompt, "keep": keep }))
-            }
-            Request::Cell {
-                prompt,
-                view,
-                row,
-                col,
-            } => {
-                let (row, col) = self.data_keys(view, row, col)?;
-                let value = self.data.as_ref().ok_or("no output")?.value();
-                let cell = index(index(Some(value), &row), &col);
-                Ok(json!({
-                    "path": append_selector(&prompt, &keys_to_selector(&[&row, &col])),
-                    "json": cell.map(pretty),
-                    "type": cell.map(type_name),
-                }))
-            }
-            Request::Key { panel, key, text } => Ok(self.editor.key(panel, &key, text.as_deref())),
-            Request::PromptInsert { text } => Ok(self.editor.insert(&text)),
-            Request::PromptSet { text } => Ok(self.editor.set(&text)),
-            Request::PromptCursor { cursor } => Ok(self.editor.set_cursor(cursor)),
-            Request::PromptState => Ok(self.editor.state()),
-            Request::Hotkeys => Ok(editor::hotkeys()),
-            Request::Call { panel, name } => Ok(self.editor.call(&panel, &name)),
-            Request::Output => {
-                let value = self.doc.as_ref().ok_or("no output")?.value();
-                Ok(json!({ "text": tjex::json::dumps(value) }))
-            }
-            Request::RawLines { start, count } => {
-                let doc = self.doc.as_ref().ok_or("no output")?;
-                let lines: Vec<Vec<Span>> = (doc.lines(start, count).into_iter())
-                    .map(|line| {
-                        (line.into_iter())
-                            .map(|(text, attr)| Span(text, style(attr)))
-                            .collect()
-                    })
-                    .collect();
-                Ok(json!({ "start": start, "len": doc.len(), "lines": lines }))
-            }
-            Request::RawEnter { prompt, line } => {
-                let doc = self.doc.as_ref().ok_or("no output")?;
-                let path = doc.path_at(line);
-                if path.is_empty() {
-                    return Ok(json!({ "prompt": null }));
-                }
-                let keys: Vec<&TableKey> = path.iter().collect();
-                Ok(json!({ "prompt": append_selector(&prompt, &keys_to_selector(&keys)) }))
-            }
-            Request::RawText => {
-                let doc = self.doc.as_ref().ok_or("no output")?;
-                Ok(json!({ "text": doc.text() }))
-            }
-        }
-    }
-
-    fn run(&mut self, filter: &str, view: View) -> Response {
-        let outputs = jaq::run(filter, &self.inputs)?;
-        let value = match outputs.as_slice() {
-            [] => return Err("The filter produced no output.".to_string()),
-            [v] => jaq::to_json(v)?,
-            vs => {
-                return Err(format!(
-                    "The filter produced {} outputs; wrap it in [...] to see them as a table.",
-                    vs.len()
-                ));
-            }
-        };
-        if value.is_null() {
-            // Like the terminal version: say so, and keep the previous table.
-            let doc = Arc::new(RawDoc::new(value));
-            let len = doc.len();
-            self.doc = Some(doc);
-            return Ok(json!({ "message": "null", "doc": len }));
-        }
-        self.shown = None;
-        self.table = Some(json_to_table(&value, FLOAT_PRECISION));
-        let doc = Arc::new(RawDoc::new(value));
-        let len = doc.len();
-        self.data = Some(doc.clone());
-        self.doc = Some(doc);
-        let layout = self.layout(view)?;
-        Ok(json!({ "message": "", "table": layout, "doc": len }))
-    }
-
-    /// The current table as shown in `view`.
-    fn shown(&mut self, view: View) -> Result<&Table, String> {
-        let table = self.table.as_ref().ok_or("no table")?;
-        let as_is = view.int_format == IntFmt::Decimal && !view.transposed;
-        if !as_is
-            && self
-                .shown
-                .as_ref()
-                .is_none_or(|(v, _)| !same_table(*v, view))
-        {
-            let mut table = table.clone();
-            table.set_int_format(view.int_format.into());
-            if view.transposed {
-                table = table.transposed();
-            }
-            self.shown = Some((view, table));
-        }
-        Ok(match &self.shown {
-            Some((_, t)) if !as_is => t,
-            _ => self.table.as_ref().unwrap(),
-        })
-    }
-
-    fn layout(&mut self, view: View) -> Response {
-        let mut screen = std::mem::take(&mut self.screen);
-        let table = self.shown(view)?;
-        let widths: Vec<i32> = table
-            .col_formatters
-            .iter()
-            .map(|f| f.final_width(view.max_cell_width))
-            .collect();
-        let headers: Vec<Vec<Span>> = (table.col_headers.iter().enumerate())
-            .map(|(i, h)| render(&mut screen, table, view, i + 1, h, A_BOLD, true))
-            .collect();
-        let response = json!({
-            "rows": table.row_keys.len(),
-            "cols": table.col_keys.len(),
-            "widths": widths,
-            "col_headers": headers,
-            "corner": outer_keys_arrow(widths[0].max(1) as usize, view.transposed),
-        });
-        self.screen = screen;
-        Ok(response)
-    }
-
-    fn rows(&mut self, view: View, start: usize, count: usize) -> Response {
-        let mut screen = std::mem::take(&mut self.screen);
-        let table = self.shown(view)?;
-        let end = (start + count).min(table.row_keys.len());
-        let mut rows = Vec::with_capacity(end.saturating_sub(start));
-        for i in start..end {
-            let header = render(
-                &mut screen,
-                table,
-                view,
-                0,
-                &table.row_headers[i],
-                A_BOLD,
-                false,
-            );
-            let row = table.content.get(&table.row_keys[i]);
-            let cells: Vec<Option<Vec<Span>>> = (table.col_keys.iter().enumerate())
-                .map(|(j, k)| {
-                    let cell = row?.get(k)?;
-                    Some(render(
-                        &mut screen,
-                        table,
-                        view,
-                        j + 1,
-                        cell,
-                        A_NORMAL,
-                        false,
-                    ))
-                })
-                .collect();
-            rows.push(json!({ "header": header, "cells": cells }));
-        }
-        self.screen = screen;
-        Ok(json!({ "start": start, "rows": rows }))
-    }
-
-    /// Keys of the JSON value (row, column) for a cell on screen.
-    fn data_keys(
-        &mut self,
-        view: View,
-        row: usize,
-        col: usize,
-    ) -> Result<(TableKey, TableKey), String> {
-        let table = self.shown(view)?;
-        let r = table.row_keys.get(row).ok_or("Table is empty")?.clone();
-        let c = table.col_keys.get(col).ok_or("Table is empty")?.clone();
-        Ok(if table.transposed { (c, r) } else { (r, c) })
-    }
+fn to_value(v: impl Serialize) -> Response {
+    serde_json::to_value(v).map_err(|e| e.to_string())
 }
 
-fn parse_action(name: &str) -> Result<TableAction, String> {
-    use TableAction::*;
-    Ok(match name {
-        "enter_cell" => EnterCell,
-        "enter_row" => EnterRow,
-        "expand_row" => ExpandRow,
-        "expand_col" => ExpandCol,
-        "delete_row" => DeleteRow,
-        "delete_col" => DeleteCol,
-        "select_col" => SelectCol,
-        "sort_by_col" => SortByCol,
-        "expand_all_rows" => ExpandAllRows,
-        "expand_all_cols" => ExpandAllCols,
-        "transpose_data" => TransposeData,
-        _ => return Err(format!("unknown action {name:?}")),
-    })
-}
-
-fn index<'a>(v: Option<&'a Value>, key: &TableKey) -> Option<&'a Value> {
-    let v = v?;
-    match key {
-        TableKey::Undefined => Some(v),
-        TableKey::Int(i) => v.get(*i),
-        TableKey::Str(s) => v.get(s),
-    }
-}
-
-fn pretty(v: &Value) -> String {
-    serde_json::to_string_pretty(v).unwrap_or_default()
-}
-
-fn type_name(v: &Value) -> &'static str {
-    match v {
-        Value::Null => "null",
-        Value::Bool(_) => "boolean",
-        Value::Number(_) => "number",
-        Value::String(_) => "string",
-        Value::Array(_) => "array",
-        Value::Object(_) => "object",
-    }
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Request {
+    /// For the instance in the worker.
+    Data(data::Request),
+    /// For the instance on the page.
+    Page {
+        request: page::Request,
+        viewport: Option<page::Viewport>,
+    },
 }
 
 thread_local! {
-    static SESSION: RefCell<Session> = RefCell::new(Session::default());
+    static DATA: RefCell<data::Data> = RefCell::default();
+    static PAGE: RefCell<page::Page> = RefCell::default();
     static OUTPUT: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Handle a request given as JSON text. Returns `{"ok": …}` or
 /// `{"error": "…"}` as JSON text.
 pub fn call(request: &str) -> String {
-    let response = match serde_json::from_str::<Request>(request) {
-        Ok(request) => SESSION.with_borrow_mut(|s| s.handle(request)),
+    // Not directly to a `Request`: serde can't tell the type of numbers in
+    // tagged enums then (because of `arbitrary_precision`).
+    let request = serde_json::from_str::<Value>(request).and_then(serde_json::from_value);
+    let response = match request {
+        Ok(Request::Data(request)) => DATA.with_borrow_mut(|d| d.handle(request)),
+        Ok(Request::Page { request, viewport }) => {
+            PAGE.with_borrow_mut(|p| p.handle(request, viewport))
+        }
         Err(e) => Err(format!("bad request: {e}")),
     };
     match response {
@@ -516,7 +97,8 @@ mod tests {
     use super::*;
 
     fn ok(request: Value) -> Value {
-        let response: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
+        let response: Value =
+            serde_json::from_str(&call(&json!({ "data": request }).to_string())).unwrap();
         match response.get("ok") {
             Some(v) => v.clone(),
             None => panic!("{request}: {response}"),
@@ -524,7 +106,8 @@ mod tests {
     }
 
     fn err(request: Value) -> String {
-        let response: Value = serde_json::from_str(&call(&request.to_string())).unwrap();
+        let response: Value =
+            serde_json::from_str(&call(&json!({ "data": request }).to_string())).unwrap();
         response["error"].as_str().unwrap().to_string()
     }
 
@@ -543,13 +126,27 @@ mod tests {
         serde_json::from_str(VIEW).unwrap()
     }
 
+    /// The cell at a row and column of the data.
+    fn cell(y: usize, x: usize) -> Value {
+        json!({ "op": "cell", "cursor": { "y": y, "x": x } })
+    }
+
+    fn state(y: usize, x: usize) -> Value {
+        json!({
+            "cursor": { "y": y, "x": x },
+            "content_base": { "y": 0, "x": 0 },
+            "transposed": false,
+            "free": false,
+        })
+    }
+
     #[test]
     fn round_trip() {
         let input = r#"{"items":[{"a":1,"b":"x"},{"a":22.5,"c":[1]}]}"#;
         ok(json!({"op":"load","files":[input]}));
         let run = ok(json!({"op":"run","filter":".items","view":view()}));
-        let table = &run["table"];
-        assert_eq!(table["rows"], 2);
+        let table = &run["layout"];
+        assert_eq!(table["shape"]["rows"], 2);
         let headers: Vec<String> = table["col_headers"]
             .as_array()
             .unwrap()
@@ -567,25 +164,64 @@ mod tests {
         // Integers are aligned with the floats of their column.
         assert_eq!(text(&rows["rows"][0]["cells"][1]), " 1");
 
-        let rw = ok(
-            json!({"op":"rewrite","action":"delete_col","prompt":".items","view":view(),"row":0,"col":2}),
-        );
+        let rw =
+            ok(json!({"op":"rewrite","action":"delete_col","prompt":".items","state":state(0, 2)}));
         assert_eq!(rw["prompt"], ".items | map_values(delkey(\"b\"))");
-        let rw = ok(
-            json!({"op":"rewrite","action":"enter_cell","prompt":".items","view":view(),"row":1,"col":3}),
-        );
+        let rw =
+            ok(json!({"op":"rewrite","action":"enter_cell","prompt":".items","state":state(1, 3)}));
         assert_eq!(rw["prompt"], ".items[1].c");
 
-        let cell = ok(json!({"op":"cell","prompt":".items","view":view(),"row":1,"col":3}));
-        assert_eq!(cell["path"], ".items[1].c");
-        assert_eq!(cell["type"], "array");
+        let cell = ok(cell(1, 3));
+        assert_eq!(cell["text"], "[1]");
+    }
+
+    #[test]
+    fn copies_cells_like_the_terminal() {
+        let input = r#"[{"n":18446744073709551615,"s":"a \"b\"","o":{"k":[1.50,null]}}]"#;
+        ok(json!({"op":"load","files":[input]}));
+        ok(json!({"op":"run","filter":"","view":view()}));
+        let text = |col| ok(cell(0, col))["text"].clone();
+        assert_eq!(text(1), "18446744073709551615");
+        assert_eq!(text(2), r#"a "b""#);
+        assert_eq!(text(3), r#"{"k": [1.5, null]}"#);
+    }
+
+    #[test]
+    fn rewrite_state() {
+        ok(json!({"op":"load","files":[r#"[{"a":1,"b":2},{"a":3,"b":4}]"#]}));
+        ok(json!({"op":"run","filter":"","view":view()}));
+        let state = |(row, col), (y, x), transposed| {
+            json!({
+                "cursor": { "y": row, "x": col },
+                "content_base": { "y": y, "x": x },
+                "transposed": transposed,
+                "free": false,
+            })
+        };
+        let request = |action: &str, cell, transposed| {
+            let mut state = state(cell, (30, 40), transposed);
+            state["free"] = json!(true);
+            json!({ "op": "rewrite", "action": action, "prompt": "", "state": state })
+        };
+        let get = |action, transposed| ok(request(action, (1, 2), transposed))["state"].clone();
+        assert_eq!(get("enter_cell", false), Value::Null);
+        assert_eq!(get("delete_col", false), state((1, 2), (30, 40), false));
+        assert_eq!(get("select_col", false), state((1, 0), (30, 0), false));
+        assert_eq!(get("sort_by_col", false), state((0, 2), (0, 40), false));
+        assert_eq!(get("transpose_data", false), state((1, 2), (0, 0), false));
+        // Transposed on screen: rows and columns of the scroll offset swap.
+        assert_eq!(get("select_col", true), state((1, 0), (0, 40), true));
+        assert_eq!(get("sort_by_col", true), state((0, 2), (30, 0), true));
+        // Not actions that rewrite the prompt.
+        assert!(err(request("up", (0, 0), false)).contains("does not rewrite"));
+        assert!(err(request("nope", (0, 0), false)).contains("unknown variant"));
     }
 
     #[test]
     fn prelude_and_errors() {
         ok(json!({"op":"load","files":[r#"[{"a":{"x":1,"y":2}}]"#]}));
         let run = ok(json!({"op":"run","filter":"map_values(expand(\"a\"))","view":view()}));
-        let headers: Vec<String> = run["table"]["col_headers"]
+        let headers: Vec<String> = run["layout"]["col_headers"]
             .as_array()
             .unwrap()
             .iter()
@@ -601,7 +237,7 @@ mod tests {
     fn slurp_files() {
         ok(json!({"op":"load","files":["1 2", "3"]}));
         let run = ok(json!({"op":"run","filter":"","view":view()}));
-        assert_eq!(run["table"]["rows"], 3);
+        assert_eq!(run["layout"]["shape"]["rows"], 3);
     }
 
     #[test]
@@ -618,10 +254,23 @@ mod tests {
     }
 
     #[test]
+    fn missing_cells() {
+        ok(json!({"op":"load","files":[r#"[{"a":1,"b":2},{"a":3},5,null]"#]}));
+        let run = ok(json!({"op":"run","filter":"","view":view()}));
+        let headers = run["layout"]["col_headers"].as_array().unwrap();
+        let b = headers.iter().position(|h| text(h) == "b").unwrap();
+        let cell = |row| cell(row, b);
+        assert_eq!(ok(cell(0))["text"], "2");
+        assert_eq!(ok(cell(1))["text"], "null");
+        assert_eq!(err(cell(2)), r#"Cannot index number with string "b""#);
+        assert_eq!(ok(cell(3))["text"], "null");
+    }
+
+    #[test]
     fn raw_view() {
         ok(json!({"op":"load","files":[r#"{"a":[1,"x"],"b":null}"#]}));
         let run = ok(json!({"op":"run","filter":"","view":view()}));
-        assert_eq!(run["doc"], 7);
+        assert_eq!(run["lines"], 7);
         let raw = ok(json!({"op":"raw_lines","start":1,"count":3}));
         let lines: Vec<String> = raw["lines"].as_array().unwrap().iter().map(text).collect();
         assert_eq!(lines, [r#"  "a": ["#, "    1,", r#"    "x""#]);
@@ -629,13 +278,61 @@ mod tests {
         assert_eq!((enter(0), enter(3)), (Value::Null, json!(".a[1]")));
         // null keeps the table, but the raw view shows it.
         let run = ok(json!({"op":"run","filter":".b","view":view()}));
-        assert_eq!((&run["message"], &run["doc"]), (&json!("null"), &json!(1)));
+        assert_eq!(
+            (&run["message"], &run["lines"]),
+            (&json!("null"), &json!(1))
+        );
         assert_eq!(ok(json!({"op":"raw_text"}))["text"], "null");
-        let cell = ok(json!({"op":"cell","prompt":"","view":view(),"row":0,"col":1}));
-        assert_eq!(cell["type"], "number");
+        let cell = ok(cell(0, 1));
+        assert_eq!(cell["text"], "1");
         // A string is shown as plain text.
         ok(json!({"op":"run","filter":".a[1] + \"\\nyz\"","view":view()}));
         assert_eq!(ok(json!({"op":"raw_text"}))["text"], "x\nyz");
         assert_eq!(ok(json!({"op":"output"}))["text"], r#""x\nyz""#);
+    }
+
+    #[test]
+    fn search() {
+        ok(json!({"op":"load","files":[r#"[{"name":"alice","city":"Berlin"},{"name":"bob"}]"#]}));
+        ok(json!({"op":"run","filter":"","view":view()}));
+        let search = |panel: &str, query: &str, from: Value, forward: bool, view: Value| {
+            let request = json!({
+                "op": "search", "panel": panel, "query": query,
+                "from": from, "forward": forward, "view": view,
+            });
+            ok(request)["found"].clone()
+        };
+        let first = json!({ "y": -1, "x": -1 });
+        // Cells and headers of the table as shown, row by row.
+        assert_eq!(
+            search("table", "b", first.clone(), true, view()),
+            json!({ "y": 0, "x": 2 })
+        );
+        let from = json!({ "y": 0, "x": 3 });
+        assert_eq!(
+            search("table", "b", from, true, view()),
+            json!({ "y": 1, "x": 1 })
+        );
+        assert_eq!(
+            search("table", "city", first.clone(), true, view()),
+            json!({ "y": -1, "x": 2 })
+        );
+        let mut transposed = view();
+        transposed["transposed"] = json!(true);
+        assert_eq!(
+            search("table", "city", first.clone(), true, transposed),
+            json!({ "y": 2, "x": -1 })
+        );
+        assert_eq!(
+            search("table", "x", first.clone(), true, view()),
+            Value::Null
+        );
+        // The raw view's lines.
+        let last = json!({ "y": i32::MAX, "x": i32::MAX });
+        // Backwards, the last match on `    "name": "bob"`.
+        assert_eq!(
+            search("raw_view", "b", last, false, view()),
+            json!({ "y": 6, "x": 15 })
+        );
     }
 }

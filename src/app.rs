@@ -1,26 +1,23 @@
-//! The main application: wires panels, key bindings and jq together.
+//! The terminal application: draws a [`Session`] and carries out its effects.
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Command;
 
-use serde_json::Value;
-
 use crate::bindings::{FunctionInfo, KeyBindings};
-use crate::command_history::CommandHistory;
 use crate::config::{Config, make_bindings_table};
 use crate::error::{Result, TjexError};
 use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
 use crate::jq::{Jq, JqResult, PENDING_MESSAGE, append_selector, keys_to_selector};
-use crate::json::dumps;
-use crate::json_table::TableKey;
+use crate::json::{copy_text, dumps};
 use crate::log;
 use crate::point::Point;
-use crate::raw_view::{RawViewAction, RawViewPanel, RawViewState, raw_view_bindings};
-use crate::screen::{A_DIM, Region, Screen};
-use crate::table_actions::{KeepCursor, rewrite_prompt, rewrites_prompt};
-use crate::table_panel::{TableAction, TablePanel, TableState, table_bindings};
-use crate::text_panel::{PromptAction, PromptEdit, TextEditPanel, TextPanel, prompt_bindings};
+use crate::raw_view::{RawViewPanel, raw_view_bindings};
+use crate::screen::{A_DIM, A_NORMAL, Region, Screen};
+use crate::search::{Matcher, search_bindings};
+use crate::session::{Effect, Finished, GlobalAction, Panel, Session, global_bindings};
+use crate::table_actions::rewrite;
+use crate::table_panel::{TablePanel, table_bindings};
+use crate::text_panel::{TextPanel, prompt_bindings};
 
 /// Something that can display the screen and deliver key presses.
 pub trait Ui {
@@ -32,68 +29,6 @@ pub trait Ui {
     fn present(&mut self, screen: &Screen);
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Event {
-    Key(String),
-    Status(String),
-    Quit,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GlobalAction {
-    Quit,
-    ToggleActive,
-    Undo,
-    Redo,
-    AddToHistory,
-    Reload,
-    ToggleRawView,
-    Help,
-}
-
-pub fn global_bindings() -> KeyBindings<GlobalAction> {
-    use GlobalAction::*;
-    let mut b = KeyBindings::default();
-    b.add(&["C-q", "q"], "quit", None, Quit);
-    b.add(
-        &["M-o", "C-o"],
-        "toggle_active",
-        Some("Toggle active panel between prompt and table (or raw view, if open)"),
-        ToggleActive,
-    );
-    b.add(&["C-_", "ESC"], "undo", None, Undo);
-    b.add(&["M-_"], "redo", None, Redo);
-    b.add(
-        &["M-\n"],
-        "add_to_history",
-        Some("Append tjex call with current command to shell's history"),
-        AddToHistory,
-    );
-    b.add(
-        &["g", "C-g"],
-        "reload",
-        Some("Re-run the current filter."),
-        Reload,
-    );
-    b.add(
-        &["\t"],
-        "toggle_raw_view",
-        Some(
-            "Toggle the raw view: the output of the current filter as pretty-printed json,\n\
-             or as plain text if it is a single string.\n\
-             The scroll position is remembered per jq filter.\n",
-        ),
-        ToggleRawView,
-    );
-    b.add(
-        &["?", "KEY_F(1)", "M-?"],
-        "help",
-        Some("Show the hotkeys that are available right now"),
-        Help,
-    );
-    b
-}
-
 /// Default key bindings of all panels, under the names used in the config file.
 pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
     vec![
@@ -101,13 +36,14 @@ pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
         ("prompt", prompt_bindings().info()),
         ("table", table_bindings().info()),
         ("raw_view", raw_view_bindings().info()),
+        ("search", search_bindings().info()),
         ("help", help_bindings().info()),
     ]
 }
 
 /// The hotkey tables as included in the README.
 pub fn hotkey_table() -> String {
-    let [global, prompt, table, raw_view, help]: [_; 5] = default_bindings_info()
+    let [global, prompt, table, raw_view, search, help]: [_; 6] = default_bindings_info()
         .into_iter()
         .map(|(_, info)| info)
         .collect::<Vec<_>>()
@@ -118,6 +54,7 @@ pub fn hotkey_table() -> String {
         ("In Prompt", prompt),
         ("In Table", table),
         ("In Raw View", raw_view),
+        ("While Searching", search),
         ("In Help", help),
     ])
 }
@@ -135,49 +72,31 @@ pub fn shell_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Active {
-    Table,
-    Prompt,
-    RawView,
-}
-
 pub struct Tjex {
     config: Config,
     /// Command line arguments, used to reconstruct the tjex call for the shell history.
     pub argv: Vec<String>,
+    session: Session<TablePanel, RawViewPanel>,
     screen: Screen,
     screen_size: Point,
-    table: TablePanel,
-    raw_view: RawViewPanel,
-    /// What the main area shows, and so what `toggle_active` switches to from the prompt:
-    /// the table or the raw view.
-    prompt_other: Active,
-    /// The filter whose output is shown in the raw view.
-    raw_view_command: String,
-    /// Scroll position and cursor of the raw view per filter.
-    raw_view_history: HashMap<String, RawViewState>,
     prompt_head: TextPanel,
-    prompt: TextEditPanel,
     status: TextPanel,
     status_detail: TextPanel,
     status_detail_height: i32,
-    active: Active,
     jq: Jq,
-    current_command: String,
-    table_cursor_history: HashMap<String, TableState>,
-    command_history: CommandHistory<PromptEdit>,
-    bindings: KeyBindings<GlobalAction>,
-    prompt_bindings: KeyBindings<PromptAction>,
-    table_bindings: KeyBindings<TableAction>,
-    raw_view_bindings: KeyBindings<RawViewAction>,
     help_bindings: KeyBindings<HelpAction>,
     /// The help overlay, while it is open.
     help: Option<HelpOverlay>,
+    quit: bool,
 }
 
 impl Tjex {
     pub fn new(config: Config, files: Vec<PathBuf>, command: &str, slurp: bool) -> Result<Self> {
+        let mut table = TablePanel::new(config.max_cell_width);
+        table.highlight_background = config.highlight_background;
+        table.search_background = config.search_background;
+        let mut raw_view = RawViewPanel::default();
+        raw_view.search_background = Some(config.search_background);
         let mut tjex = Tjex {
             jq: Jq::new(
                 files,
@@ -185,35 +104,22 @@ impl Tjex {
                 config.jq_command.clone(),
                 config.float_precision,
             ),
-            table: TablePanel::new(config.max_cell_width),
-            raw_view: RawViewPanel::default(),
-            prompt_other: Active::Table,
-            raw_view_command: command.to_string(),
-            raw_view_history: HashMap::new(),
+            session: Session::new(command, table, raw_view),
             config,
             argv: Vec::new(),
             screen: Screen::default(),
             screen_size: Point::ZERO,
             prompt_head: TextPanel::new("> ", false),
-            prompt: TextEditPanel::new(command),
             status: TextPanel::new("", false),
             status_detail: TextPanel {
                 attr: A_DIM,
                 ..TextPanel::new("", true)
             },
             status_detail_height: 0,
-            active: Active::Table,
-            current_command: command.to_string(),
-            table_cursor_history: HashMap::new(),
-            command_history: CommandHistory::default(),
-            bindings: global_bindings(),
-            prompt_bindings: prompt_bindings(),
-            table_bindings: table_bindings(),
-            raw_view_bindings: raw_view_bindings(),
             help_bindings: help_bindings(),
             help: None,
+            quit: false,
         };
-        tjex.table.highlight_background = tjex.config.highlight_background;
         tjex.apply_config_bindings()?;
         Ok(tjex)
     }
@@ -227,12 +133,8 @@ impl Tjex {
         for (panel, keys) in &self.config.bindings {
             for (key, function) in keys {
                 let result = match panel.as_str() {
-                    "global" => self.bindings.bind(key, function),
-                    "prompt" => self.prompt_bindings.bind(key, function),
-                    "table" => self.table_bindings.bind(key, function),
-                    "raw_view" => self.raw_view_bindings.bind(key, function),
                     "help" => self.help_bindings.bind(key, function),
-                    _ => Err(format!("Unknown panel {panel:?}")),
+                    panel => self.session.bind(panel, key, function),
                 };
                 result.map_err(|e| TjexError::new(format!("bindings.{panel}: {e}")))?;
             }
@@ -245,11 +147,12 @@ impl Tjex {
         self.screen.resize(size);
         let screen = crate::screen::Region::new(Point::ZERO, size);
         let main = screen.sub(Point::ZERO, size - Point::new(3, 0));
-        self.table.resize(main);
-        self.raw_view.resize(main);
+        self.session.table.resize(main);
+        self.session.raw_view.resize(main);
         self.prompt_head
             .resize(screen.sub(Point::new(size.y - 2, 0), Point::new(1, 2)));
-        self.prompt
+        self.session
+            .prompt
             .resize(screen.sub(Point::new(size.y - 2, 2), Point::new(1, size.x - 2)));
         self.status
             .resize(screen.sub(Point::new(size.y - 1, 0), Point::new(1, size.x)));
@@ -291,38 +194,31 @@ impl Tjex {
             self.status.content = message;
             return changed;
         }
-        self.set_status(&message);
-        if let (Some(doc), Some(command)) = (doc, self.jq.command.clone()) {
-            let previous = std::mem::replace(&mut self.raw_view_command, command.clone());
-            self.raw_view_history
-                .insert(previous, self.raw_view.state());
-            let state = self
-                .raw_view_history
-                .get(&command)
-                .copied()
-                .unwrap_or_default();
-            self.raw_view.update(doc, state);
+        let filter = self.jq.command.clone().unwrap_or_default();
+        let shape = table.map(|mut table| {
+            let view = self.session.view_for(&filter);
+            table.set_view(view);
+            let shape = table.shape(view);
+            self.session.table.table = table;
+            shape
+        });
+        let lines = doc.as_ref().map(|doc| doc.len());
+        if doc.is_some() {
+            self.session.raw_view.doc = doc;
         }
-        if let (Some(table), Some(command)) = (table, self.jq.command.clone()) {
-            self.table_cursor_history.insert(
-                std::mem::take(&mut self.current_command),
-                self.table.state(),
-            );
-            let state = self.table_cursor_history.get(&command).copied();
-            self.current_command = command;
-            self.table.update(table, state);
-        }
+        let finished = Finished {
+            filter,
+            message,
+            table: shape,
+            lines,
+        };
+        let mut effects = Vec::new();
+        self.session.finished(finished, &mut effects);
+        self.carry_out(effects);
         true
     }
 
-    fn set_active(&mut self, active: Active) {
-        self.active = active;
-        self.table.active = active == Active::Table;
-        self.prompt.active = active == Active::Prompt;
-        self.raw_view.active = active == Active::RawView;
-    }
-
-    fn append_history(&self) -> Event {
+    fn append_history(&self) -> String {
         let mut cmd = vec!["tjex".to_string()];
         let mut skip = false;
         for arg in self.argv.iter().skip(1) {
@@ -335,7 +231,7 @@ impl Tjex {
             }
         }
         cmd.push("--command".to_string());
-        cmd.push(self.prompt.content());
+        cmd.push(self.session.prompt.content());
         let cmd_str = cmd
             .iter()
             .map(|a| shell_quote(a))
@@ -348,109 +244,67 @@ impl Tjex {
             .append_history_command
             .replace("{}", &shell_quote(&cmd_str));
         match Command::new("bash").args(["-c", &script]).output() {
-            Ok(output) if output.status.success() => {
-                Event::Status("Added to atuin history.".to_string())
-            }
-            Ok(output) => Event::Status(String::from_utf8_lossy(&output.stderr).into_owned()),
-            Err(e) => Event::Status(e.to_string()),
+            Ok(output) if output.status.success() => "Added to atuin history.".to_string(),
+            Ok(output) => String::from_utf8_lossy(&output.stderr).into_owned(),
+            Err(e) => e.to_string(),
         }
     }
 
-    fn copy_json(&self, value: &Value) -> Result<Option<Event>> {
-        let s = match value {
-            Value::String(s) => s.clone(),
-            v => dumps(v),
-        };
-        self.config.do_copy(&s)?;
-        Ok(Some(Event::Status("Copied.".to_string())))
+    fn copy(&mut self, text: &str) -> Result<()> {
+        self.config.do_copy(text)?;
+        self.set_status("Copied.");
+        Ok(())
     }
 
-    fn do_global(&mut self, action: GlobalAction) -> Result<Option<Event>> {
-        match action {
-            GlobalAction::Quit => return Ok(Some(Event::Quit)),
-            GlobalAction::ToggleActive => match self.active {
-                Active::Table | Active::RawView => {
-                    self.prompt_other = self.active;
-                    self.set_active(Active::Prompt);
-                }
-                Active::Prompt => {
-                    self.update_jq_status(true);
-                    let status = &self.jq.latest_status;
-                    if self.prompt_other == Active::RawView {
-                        if status.has_doc && self.raw_view.doc.is_some() {
-                            self.set_active(Active::RawView);
-                        }
-                    } else if status.has_table {
-                        self.set_active(Active::Table);
-                    }
-                }
-            },
-            GlobalAction::ToggleRawView => {
-                // Swap table and raw view in the main area; the prompt keeps the focus.
-                if self.shows_raw_view() {
-                    self.prompt_other = Active::Table;
-                    if self.active == Active::RawView {
-                        self.set_active(Active::Table);
-                    }
-                    return Ok(None);
-                }
-                if self.active == Active::Prompt {
-                    self.update_jq_status(true);
-                    if !self.jq.latest_status.has_doc {
-                        return Ok(None);
-                    }
-                }
-                if self.raw_view.doc.is_some() {
-                    self.prompt_other = Active::RawView;
-                    if self.active == Active::Table {
-                        self.set_active(Active::RawView);
-                    }
-                }
+    fn carry_out(&mut self, effects: Vec<Effect>) {
+        for effect in effects {
+            if let Err(e) = self.do_effect(effect) {
+                self.set_status(&e.msg);
             }
-            GlobalAction::Undo => self.prompt.undo(),
-            GlobalAction::Redo => self.prompt.redo(),
-            GlobalAction::AddToHistory => return Ok(Some(self.append_history())),
-            GlobalAction::Reload => self.jq.update(&self.prompt.content(), true),
-            GlobalAction::Help => self.open_help(),
         }
-        Ok(None)
     }
 
-    fn do_prompt(&mut self, action: PromptAction) -> Result<Option<Event>> {
-        match action {
-            PromptAction::Copy => {
-                self.config.do_copy(&self.prompt.content())?;
-                return Ok(Some(Event::Status("Copied.".to_string())));
+    fn do_effect(&mut self, effect: Effect) -> Result<()> {
+        let mut effects = Vec::new();
+        match effect {
+            Effect::Quit => self.quit = true,
+            Effect::AddToHistory => {
+                let message = self.append_history();
+                self.set_status(&message);
             }
-            PromptAction::HistoryPrev => {
-                if let Some(edit) = self.command_history.older(self.prompt.edit()) {
-                    self.prompt.set_edit(edit);
+            Effect::Help => self.open_help(),
+            Effect::Status { message } => self.set_status(&message),
+            Effect::Run { filter, force, .. } => self.jq.update(&filter, force),
+            Effect::Layout { .. } => {
+                self.session.table.layout();
+                self.session.table.clamp_cursor();
+            }
+            Effect::Rewrite {
+                action,
+                prompt,
+                state,
+            } => {
+                let rewritten = rewrite(&self.session.table.table, action, &prompt, state)?;
+                self.session.rewritten(rewritten, &mut effects);
+            }
+            Effect::EnterLine { prompt, line } => {
+                let doc = self.session.raw_view.doc.as_ref();
+                if let Some(prompt) = doc.and_then(|doc| doc.enter(&prompt, line)) {
+                    self.session.set_prompt(&prompt, &mut effects);
                 }
             }
-            PromptAction::HistoryNext => {
-                if let Some(edit) = self.command_history.newer(self.prompt.edit()) {
-                    self.prompt.set_edit(edit);
-                }
+            Effect::ScrollRight => {
+                let widest = self.session.raw_view.widest();
+                self.session.raw_view.scroll_right(widest);
             }
-            PromptAction::Submit => self.command_history.push(self.prompt.edit()),
-            _ => self.prompt.do_action(action),
-        }
-        Ok(None)
-    }
-
-    fn do_table(&mut self, action: TableAction) -> Result<Option<Event>> {
-        use TableAction::*;
-        if self.table.do_action(action) {
-            return Ok(None);
-        }
-        match action {
-            CopyContent => {
+            Effect::CopyText { text } => self.copy(&text)?,
+            Effect::CopyOutput => {
                 let value = self.jq.run_plain(None)?;
-                self.config.do_copy(&dumps(&value))?;
-                return Ok(Some(Event::Status("Copied.".to_string())));
+                self.copy(&dumps(&value))?;
             }
-            CopyCellContent => {
-                let selector = keys_to_selector(&[self.table.row_key()?, self.table.col_key()?]);
+            Effect::CopyCell { cursor } => {
+                let (row, col) = self.session.table.table.keys_at(cursor)?;
+                let selector = keys_to_selector(&[row, col]);
                 let command = match self.jq.command.as_deref() {
                     None | Some("") => ".",
                     Some(c) => c,
@@ -458,69 +312,48 @@ impl Tjex {
                 let value = self
                     .jq
                     .run_plain(Some(&append_selector(command, &selector)))?;
-                return self.copy_json(&value);
+                self.copy(&copy_text(&value))?;
             }
-            action if rewrites_prompt(action) => {
-                let (row, col) = (self.table.row_key()?, self.table.col_key()?);
-                let rewrite = rewrite_prompt(action, &self.prompt.content(), row, col)?;
-                let state = self.table.state();
-                let state = match rewrite.keep_cursor {
-                    KeepCursor::Nothing => None,
-                    KeepCursor::All => Some(state),
-                    KeepCursor::Row => Some(state.row_only()),
-                    KeepCursor::Col => Some(state.col_only()),
-                    KeepCursor::Transposed => Some(TableState {
-                        cursor: Point::new((state.cursor.x - 1).max(0), state.cursor.y + 1),
-                        content_base: Point::ZERO,
-                        ..state
-                    }),
+            Effect::Search {
+                id, panel, find, ..
+            } => {
+                let matcher = Matcher::new(&find.query);
+                let (from, forward) = (find.from, find.forward);
+                let found = match panel {
+                    Panel::Table => self.session.table.table.search(&matcher, from, forward),
+                    Panel::RawView => (self.session.raw_view.doc.as_ref())
+                        .and_then(|doc| doc.search(&matcher, from, forward)),
+                    Panel::Prompt => None,
                 };
-                if let Some(state) = state {
-                    self.table_cursor_history
-                        .insert(rewrite.prompt.clone(), state);
-                }
-                self.prompt.set_content(&rewrite.prompt);
+                self.session.search_found(id, found, &mut effects);
             }
-            _ => unreachable!("handled by TablePanel::do_action"),
-        }
-        Ok(None)
-    }
-
-    fn do_raw_view(&mut self, action: RawViewAction) -> Result<Option<Event>> {
-        if self.raw_view.do_action(action) {
-            return Ok(None);
-        }
-        match action {
-            RawViewAction::CopyContent => {
-                if let Some(doc) = &self.raw_view.doc {
-                    self.config.do_copy(&doc.text())?;
-                    return Ok(Some(Event::Status("Copied.".to_string())));
+            Effect::CopyRawView => {
+                if let Some(doc) = &self.session.raw_view.doc {
+                    let text = doc.text();
+                    self.copy(&text)?;
                 }
             }
-            RawViewAction::Enter => {
-                let path = self.raw_view.selected_path();
-                if !path.is_empty() {
-                    let keys: Vec<&TableKey> = path.iter().collect();
-                    let selector = keys_to_selector(&keys);
-                    self.prompt
-                        .set_content(&append_selector(&self.prompt.content(), &selector));
-                }
-            }
-            _ => unreachable!("handled by RawViewPanel::do_action"),
         }
-        Ok(None)
+        self.carry_out(effects);
+        Ok(())
     }
 
     /// Open the help overlay with the hotkeys of the active panel and the
     /// global hotkeys that reach their function from it.
     fn open_help(&mut self) {
-        let (name, panel) = match self.active {
-            Active::Table => ("Table", self.table_bindings.info()),
-            Active::Prompt => ("Prompt", self.prompt_bindings.info()),
-            Active::RawView => ("Raw View", self.raw_view_bindings.info()),
+        let active = self.session.active();
+        let name = match active {
+            Panel::Table => "Table",
+            Panel::Prompt => "Prompt",
+            Panel::RawView => "Raw View",
         };
-        let (panel, global) =
-            available_bindings(panel, self.bindings.info(), self.active == Active::Prompt);
+        let (panel, global) = self.session.functions();
+        let (panel, global) = available_bindings(panel, global, active == Panel::Prompt);
+        let mut sections = vec![(name, panel)];
+        if active != Panel::Prompt {
+            sections.push(("While Searching", self.session.search_functions()));
+        }
+        sections.push(("Global", global));
         let footer = self
             .help_bindings
             .info()
@@ -528,137 +361,81 @@ impl Tjex {
             .find(|f| f.name == "close")
             .and_then(|f| f.keys.first().map(|k| format!("{}: close", display_key(k))))
             .unwrap_or_default();
-        self.help = Some(HelpOverlay::new(
-            "Hotkeys",
-            &footer,
-            &[(name, panel), ("Global", global)],
-        ));
+        self.help = Some(HelpOverlay::new("Hotkeys", &footer, &sections));
         self.resize();
     }
 
     /// Handle a key press while the help overlay is open. Keys that the help
     /// bindings don't know only work if they are bound to `help` (closes the
-    /// overlay) or `quit` globally. Returns true if tjex should quit.
-    fn help_handle_key(&mut self, key: &str) -> bool {
+    /// overlay) or `quit` globally.
+    fn help_handle_key(&mut self, key: &str) {
         let Some(help) = &mut self.help else {
-            return false;
+            return;
         };
         match self.help_bindings.get(key) {
             Some(HelpAction::Close) => self.help = None,
             Some(action) => help.do_action(action),
-            None => match self.bindings.get(key) {
+            None => match self.session.global_action(key) {
                 Some(GlobalAction::Help) => self.help = None,
-                Some(GlobalAction::Quit) => return true,
+                Some(GlobalAction::Quit) => self.quit = true,
                 _ if key == "KEY_RESIZE" => self.resize(),
                 _ => {}
             },
         }
-        false
     }
 
-    /// Let the active panel handle a key press.
-    fn panel_handle_key(&mut self, key: String) -> Result<Option<Event>> {
-        match self.active {
-            Active::RawView => match self.raw_view_bindings.get(&key) {
-                Some(action) => self.do_raw_view(action),
-                None => Ok(Some(Event::Key(key))),
-            },
-            Active::Table => {
-                let res = match self.table_bindings.get(&key) {
-                    Some(action) => self.do_table(action)?,
-                    None => Some(Event::Key(key)),
-                };
-                self.table.clamp_cursor();
-                Ok(res)
-            }
-            Active::Prompt => match self.prompt_bindings.get(&key) {
-                Some(action) => self.do_prompt(action),
-                None => {
-                    let mut chars = key.chars();
-                    match (chars.next(), chars.next()) {
-                        (Some(c), None) if c != '\n' && !c.is_control() => {
-                            self.prompt.insert_char(c);
-                            Ok(None)
-                        }
-                        _ => Ok(Some(Event::Key(key))),
-                    }
-                }
-            },
-        }
-    }
-
-    /// Whether `key` is bound to a recenter action in the active panel. Any
-    /// other key starts the recenter cycles over.
-    fn is_recenter_key(&self, key: &str) -> bool {
-        match self.active {
-            Active::Table => matches!(
-                self.table_bindings.get(key),
-                Some(TableAction::Recenter | TableAction::RecenterHorizontal)
-            ),
-            Active::RawView => self.raw_view_bindings.get(key) == Some(RawViewAction::Recenter),
-            Active::Prompt => false,
-        }
-    }
-
-    /// Handle a key press. Returns true if tjex should quit.
-    fn handle_key(&mut self, key: String) -> Result<bool> {
+    fn handle_key(&mut self, key: &str) {
         if self.help.is_some() {
-            return Ok(self.help_handle_key(&key));
+            return self.help_handle_key(key);
         }
-        if !self.is_recenter_key(&key) {
-            self.table.reset_recenter();
-            self.raw_view.reset_recenter();
+        let mut effects = Vec::new();
+        let handled = self.session.key(key, None, &mut effects);
+        self.carry_out(effects);
+        if self.session.is_waiting() {
+            // Block until the filter is finished, but not for long.
+            self.update_jq_status(true);
+            self.session.stop_waiting();
         }
-        let Some(event) = self.panel_handle_key(key)? else {
-            return Ok(false);
-        };
-        let event = match event {
-            Event::Key(k) => match self.bindings.get(&k) {
-                Some(action) => self.do_global(action)?,
-                None => Some(Event::Key(k)),
-            },
-            event => Some(event),
-        };
-        match event {
-            Some(Event::Quit) => return Ok(true),
-            Some(Event::Status(msg)) => self.set_status(&msg),
-            Some(Event::Key(k)) if k == "KEY_RESIZE" => self.resize(),
-            _ => {}
+        if !handled && key == "KEY_RESIZE" {
+            self.resize();
         }
-        Ok(false)
-    }
-
-    /// Whether the raw view is shown in place of the table: when it is active, or when the
-    /// prompt was entered from it.
-    fn shows_raw_view(&self) -> bool {
-        self.active == Active::RawView
-            || (self.active == Active::Prompt && self.prompt_other == Active::RawView)
     }
 
     fn draw(&mut self) {
-        let raw_view = self.shows_raw_view();
+        let raw_view = self.session.shows_raw_view();
         let screen = &mut self.screen;
         screen.erase();
         if raw_view {
-            self.raw_view.draw(screen);
+            self.session.raw_view.draw(screen);
         } else {
-            self.table.draw(screen);
+            self.session.table.draw(screen);
         }
         self.prompt_head.draw(screen);
-        self.prompt.draw(screen);
+        self.session.prompt.draw(screen);
         self.status.draw(screen);
         self.status_detail.draw(screen);
+        let size = self.screen_size;
+        // Width of the search prompt, which the position indicator must not cover.
+        let mut prompt_width = 0;
+        if let Some(prompt) = self.session.search_prompt() {
+            prompt_width = prompt.chars().count() as i32;
+            let width = size.x.max(0) as usize;
+            let text = format!("{prompt:<width$}");
+            let region = Region::new(Point::new(size.y - 1, 0), Point::new(1, size.x));
+            region.putstr(screen, Point::ZERO, &text, A_NORMAL);
+        }
         if raw_view {
             // Position indicator at the end of the status line.
-            let (first, last, len) = self.raw_view.position();
+            let (first, last, len) = self.session.raw_view.position();
             let text = format!(" {first}-{last}/{len}");
             let width = text.chars().count() as i32;
-            let size = self.screen_size;
-            let region = Region::new(
-                Point::new(size.y - 1, (size.x - width).max(0)),
-                Point::new(1, width),
-            );
-            region.putstr(screen, Point::ZERO, &text, A_DIM);
+            if prompt_width + width <= size.x {
+                let region = Region::new(
+                    Point::new(size.y - 1, (size.x - width).max(0)),
+                    Point::new(1, width),
+                );
+                region.putstr(screen, Point::ZERO, &text, A_DIM);
+            }
         }
         if let Some(help) = &self.help {
             help.draw(screen);
@@ -668,24 +445,22 @@ impl Tjex {
     pub fn run(&mut self, ui: &mut dyn Ui) -> i32 {
         self.screen_size = ui.size();
         self.resize();
-        self.set_active(if self.config.start_at_prompt {
-            Active::Prompt
-        } else {
-            Active::Table
-        });
-        self.jq.update(&self.prompt.content(), false);
+        if self.config.start_at_prompt {
+            self.session.set_active(Panel::Prompt);
+        }
+        let mut effects = Vec::new();
+        self.session.update(false, &mut effects);
+        self.carry_out(effects);
 
         let mut redraw = true;
         loop {
             if let Some(key) = ui.next_key() {
                 log::debug(&format!("key={key:?}"));
                 self.screen_size = ui.size();
-                match self.handle_key(key) {
-                    Ok(true) => return 0,
-                    Ok(false) => {}
-                    Err(e) => self.set_status(&e.msg),
+                self.handle_key(&key);
+                if self.quit {
+                    return 0;
                 }
-                self.jq.update(&self.prompt.content(), false);
                 redraw = true;
                 continue;
             }

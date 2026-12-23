@@ -6,17 +6,21 @@
 //! to find the value that is shown on a given line without formatting
 //! everything before it.
 
+use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use serde_json::Value;
 
 use crate::bindings::KeyBindings;
+use crate::jq::{append_selector, keys_to_selector};
 use crate::json::{dumps, dumps_str};
 use crate::json_table::TableKey;
 use crate::point::Point;
 use crate::screen::{
-    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair,
+    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Color, Region, Screen,
+    color_pair,
 };
+use crate::search::{DEFAULT_SEARCH_BACKGROUND, Matcher};
 
 const INDENT: usize = 2;
 const TAB_WIDTH: usize = 8;
@@ -300,6 +304,17 @@ impl RawDoc {
         }
     }
 
+    /// `prompt` with the selector of the value on `line` appended, or `None`
+    /// for the root and for a plain string.
+    pub fn enter(&self, prompt: &str, line: usize) -> Option<String> {
+        let path = self.path_at(line);
+        if path.is_empty() {
+            return None;
+        }
+        let keys: Vec<&TableKey> = path.iter().collect();
+        Some(append_selector(prompt, &keys_to_selector(&keys)))
+    }
+
     /// The whole document as text, as shown.
     pub fn text(&self) -> String {
         match &self.value {
@@ -313,6 +328,51 @@ impl RawDoc {
                 lines.join("\n")
             }
         }
+    }
+
+    /// The first match at `from` or after it (at `from` or before it, if not
+    /// `forward`), without wrapping around. Positions are (line, character)
+    /// of the text as shown (see [`crate::search::Find`]). Lines are
+    /// generated in chunks, so that a search doesn't format the whole
+    /// document at once.
+    pub fn search(&self, matcher: &Matcher, from: Point, forward: bool) -> Option<Point> {
+        const CHUNK: usize = 256;
+        let text = |line: &Line| -> String { line.iter().map(|(s, _)| s.as_str()).collect() };
+        let len = self.len() as i64;
+        let (mut y, x) = (from.y as i64, from.x as i64);
+        if forward {
+            let mut start = if y < 0 { 0 } else { x.max(0) as usize };
+            y = y.max(0);
+            while y < len {
+                for (i, line) in self.lines(y as usize, CHUNK).iter().enumerate() {
+                    if let Some(x) = matcher.find(&text(line), start) {
+                        return Some(Point::new((y + i as i64) as i32, x as i32));
+                    }
+                    start = 0;
+                }
+                y += CHUNK as i64;
+            }
+        } else {
+            let mut to = if y >= len { usize::MAX } else { x as usize };
+            if y >= len {
+                y = len - 1;
+            } else if x < 0 {
+                y -= 1;
+                to = usize::MAX;
+            }
+            while y >= 0 {
+                let first = (y + 1 - CHUNK as i64).max(0);
+                let lines = self.lines(first as usize, (y + 1 - first) as usize);
+                for (i, line) in lines.iter().enumerate().rev() {
+                    if let Some(x) = matcher.rfind(&text(line), to) {
+                        return Some(Point::new((first + i as i64) as i32, x as i32));
+                    }
+                    to = usize::MAX;
+                }
+                y = first - 1;
+            }
+        }
+        None
     }
 
     fn line_start(context: Context) -> LineBuilder {
@@ -436,6 +496,8 @@ pub enum RawViewAction {
     Enter,
     CopyContent,
     Recenter,
+    SearchForward,
+    SearchBackward,
 }
 
 pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
@@ -484,6 +546,21 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
         ),
         CopyContent,
     );
+    b.add(
+        &["C-s", "/"],
+        "search_forward",
+        Some(
+            "Search forward for plain text, as you type.\n\
+             Upper and lower case match each other unless the text contains an uppercase letter.\n",
+        ),
+        SearchForward,
+    );
+    b.add(
+        &["C-r"],
+        "search_backward",
+        Some("Search backward for plain text, as you type."),
+        SearchBackward,
+    );
     b
 }
 
@@ -494,34 +571,36 @@ pub struct RawViewState {
     pub cursor: i32,
 }
 
-/// Scrollable view of a [`RawDoc`], with a line cursor.
-#[derive(Default)]
-pub struct RawViewPanel {
-    pub doc: Option<Arc<RawDoc>>,
+/// Navigating a [`RawDoc`] without having it: scrolling and the line cursor,
+/// given only the number of lines.
+#[derive(Clone, Debug, Default)]
+pub struct RawViewNav {
+    /// Number of lines.
+    len: i32,
+    /// Size on screen.
+    size: Point,
     /// Scroll offset (lines, characters).
     pub offset: Point,
     /// The selected line.
     pub cursor: i32,
     /// Whether the panel has the focus (and so draws the cursor).
     pub active: bool,
-    region: Region,
     /// Position of the next `recenter` in its center / top / bottom cycle.
     recenter_step: u8,
+    /// The current search match: (line, character) and length.
+    pub search_match: Option<(Point, usize)>,
 }
 
-fn line_width(line: &Line) -> i32 {
-    line.iter().map(|(s, _)| s.chars().count() as i32).sum()
-}
-
-impl RawViewPanel {
-    pub fn resize(&mut self, region: Region) {
-        self.region = region;
+impl RawViewNav {
+    pub fn set_size(&mut self, size: Point) {
+        self.size = size;
         self.clamp();
     }
 
-    /// Show a new document, with the scroll offset and cursor of `state`.
-    pub fn update(&mut self, doc: Arc<RawDoc>, state: RawViewState) {
-        self.doc = Some(doc);
+    /// Show a new document of `len` lines, with the scroll offset and cursor
+    /// of `state`.
+    pub fn begin(&mut self, len: usize, state: RawViewState) {
+        self.len = len as i32;
         self.offset = state.offset;
         self.cursor = state.cursor;
         self.clamp();
@@ -534,15 +613,185 @@ impl RawViewPanel {
         }
     }
 
-    /// Keys leading to the value under the cursor.
-    pub fn selected_path(&self) -> Vec<TableKey> {
-        self.doc
-            .as_ref()
-            .map_or_else(Vec::new, |d| d.path_at(self.cursor.max(0) as usize))
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
     }
 
-    fn len(&self) -> i32 {
-        self.doc.as_ref().map_or(0, |d| d.len() as i32)
+    /// Keep the cursor and scroll offset in range, with the cursor on
+    /// screen. The horizontal offset is only limited by
+    /// [`RawViewAction::Right`], so that scrolling vertically past short
+    /// lines doesn't change it.
+    pub fn clamp(&mut self) {
+        let height = self.size.y.max(1);
+        self.cursor = self.cursor.clamp(0, (self.len - 1).max(0));
+        if self.cursor < self.offset.y {
+            self.offset.y = self.cursor;
+        }
+        if self.cursor >= self.offset.y + height {
+            self.offset.y = self.cursor - height + 1;
+        }
+        let max_y = (self.len - self.size.y).max(0);
+        self.offset.y = self.offset.y.clamp(0, max_y);
+        self.offset.x = self.offset.x.max(0);
+    }
+
+    /// Go back to an earlier scroll offset and cursor in the same document.
+    pub fn restore(&mut self, state: RawViewState) {
+        self.offset = state.offset;
+        self.cursor = state.cursor;
+        self.clamp();
+    }
+
+    /// Where a search starts: at the start of the cursor line, or at its end
+    /// for a backward search.
+    pub fn search_origin(&self, forward: bool) -> Point {
+        Point::new(self.cursor, if forward { 0 } else { i32::MAX })
+    }
+
+    /// Show a search match of the given length (or none): move the cursor to
+    /// its line, center the line if it is off screen, and scroll horizontally
+    /// only as far as necessary.
+    pub fn show_search_match(&mut self, m: Option<(Point, usize)>) {
+        self.search_match = m;
+        let Some((p, len)) = m else {
+            return;
+        };
+        self.cursor = p.y;
+        let height = self.size.y.max(1);
+        if p.y < self.offset.y || p.y >= self.offset.y + height {
+            self.offset.y = p.y - height / 2;
+        }
+        let width = self.size.x.max(1);
+        let end = p.x + len as i32;
+        if end > self.offset.x + width {
+            self.offset.x = end - width;
+        }
+        if p.x < self.offset.x {
+            self.offset.x = p.x;
+        }
+        self.clamp();
+    }
+
+    /// Select a line.
+    pub fn select(&mut self, line: i32) {
+        self.cursor = line;
+        self.clamp();
+    }
+
+    /// Scroll by (lines, characters), e.g. with the mouse. The cursor is
+    /// taken along if it would leave the screen.
+    pub fn scroll_by(&mut self, by: Point) {
+        let height = self.size.y.max(1);
+        let max_y = (self.len - self.size.y).max(0);
+        self.offset += by;
+        self.offset.y = self.offset.y.clamp(0, max_y);
+        self.cursor = (self.cursor).clamp(self.offset.y, self.offset.y + height - 1);
+        self.clamp();
+    }
+
+    /// Scroll right, but not past the end of the widest visible line, which
+    /// has `widest` characters.
+    pub fn scroll_right(&mut self, widest: i32) {
+        let max_x = (widest - self.size.x).max(0);
+        if self.offset.x < max_x {
+            self.offset.x = (self.offset.x + HORIZONTAL_STEP).min(max_x);
+        }
+    }
+
+    /// First and last visible line (counted from 1) and the number of lines.
+    pub fn position(&self) -> (i32, i32, i32) {
+        let first = (self.offset.y + 1).min(self.len);
+        let last = (self.offset.y + self.size.y).min(self.len);
+        (first, last, self.len)
+    }
+
+    /// Start the `recenter` cycle over.
+    pub fn reset_recenter(&mut self) {
+        self.recenter_step = 0;
+    }
+
+    /// Scroll so that the cursor line is in the middle, at the top or at the
+    /// bottom of the screen, depending on `recenter_step`. The view still
+    /// doesn't scroll past the end of the document (see [`Self::clamp`]).
+    fn recenter(&mut self) {
+        let height = self.size.y.max(1);
+        self.offset.y = match self.recenter_step {
+            0 => self.cursor - height / 2,
+            1 => self.cursor,
+            _ => self.cursor - height + 1,
+        };
+        self.recenter_step = (self.recenter_step + 1) % 3;
+    }
+
+    /// Perform a scrolling action. Returns `false` if `action` needs the
+    /// document: [`RawViewAction::Right`] (see [`Self::scroll_right`]),
+    /// `Enter` and `CopyContent`.
+    pub fn do_action(&mut self, action: RawViewAction) -> bool {
+        use RawViewAction::*;
+        let page = self.size.y.max(1);
+        if action != Recenter {
+            self.recenter_step = 0;
+        }
+        match action {
+            Recenter => self.recenter(),
+            Up => self.cursor -= 1,
+            Down => self.cursor += 1,
+            Left => self.offset.x -= HORIZONTAL_STEP,
+            FirstLine => self.cursor = 0,
+            LastLine => self.cursor = self.len,
+            NextPage => {
+                self.offset.y += page;
+                self.cursor += page;
+            }
+            PrevPage => {
+                self.offset.y -= page;
+                self.cursor -= page;
+            }
+            FirstCol => self.offset.x = 0,
+            Right | Enter | CopyContent | SearchForward | SearchBackward => return false,
+        }
+        self.clamp();
+        true
+    }
+}
+
+/// Scrollable view of a [`RawDoc`], with a line cursor.
+#[derive(Default)]
+pub struct RawViewPanel {
+    nav: RawViewNav,
+    pub doc: Option<Arc<RawDoc>>,
+    region: Region,
+    /// Background of the current search match, if not the default.
+    pub search_background: Option<Color>,
+}
+
+impl Deref for RawViewPanel {
+    type Target = RawViewNav;
+    fn deref(&self) -> &RawViewNav {
+        &self.nav
+    }
+}
+
+impl DerefMut for RawViewPanel {
+    fn deref_mut(&mut self) -> &mut RawViewNav {
+        &mut self.nav
+    }
+}
+
+fn line_width(line: &Line) -> i32 {
+    line.iter().map(|(s, _)| s.chars().count() as i32).sum()
+}
+
+impl RawViewPanel {
+    pub fn resize(&mut self, region: Region) {
+        self.region = region;
+        self.nav.set_size(region.size);
+    }
+
+    /// Show a new document, with the scroll offset and cursor of `state`.
+    pub fn update(&mut self, doc: Arc<RawDoc>, state: RawViewState) {
+        self.nav.begin(doc.len(), state);
+        self.doc = Some(doc);
     }
 
     fn visible_lines(&self) -> Vec<Line> {
@@ -555,45 +804,10 @@ impl RawViewPanel {
         }
     }
 
-    /// Keep the cursor and scroll offset in range, with the cursor on
-    /// screen. The horizontal offset is only limited by
-    /// [`RawViewAction::Right`], so that scrolling vertically past short
-    /// lines doesn't change it.
-    pub fn clamp(&mut self) {
-        let len = self.len();
-        let height = self.region.height().max(1);
-        self.cursor = self.cursor.clamp(0, (len - 1).max(0));
-        if self.cursor < self.offset.y {
-            self.offset.y = self.cursor;
-        }
-        if self.cursor >= self.offset.y + height {
-            self.offset.y = self.cursor - height + 1;
-        }
-        let max_y = (len - self.region.height()).max(0);
-        self.offset.y = self.offset.y.clamp(0, max_y);
-        self.offset.x = self.offset.x.max(0);
-    }
-
-    /// Scroll right, but not past the end of the widest visible line.
-    fn scroll_right(&mut self) {
-        let widest = self
-            .visible_lines()
-            .iter()
-            .map(line_width)
-            .max()
-            .unwrap_or(0);
-        let max_x = (widest - self.region.width()).max(0);
-        if self.offset.x < max_x {
-            self.offset.x = (self.offset.x + HORIZONTAL_STEP).min(max_x);
-        }
-    }
-
-    /// First and last visible line (counted from 1) and the number of lines.
-    pub fn position(&self) -> (i32, i32, i32) {
-        let len = self.len();
-        let first = (self.offset.y + 1).min(len);
-        let last = (self.offset.y + self.region.height()).min(len);
-        (first, last, len)
+    /// Width of the widest visible line.
+    pub fn widest(&self) -> i32 {
+        let lines = self.visible_lines();
+        lines.iter().map(line_width).max().unwrap_or(0)
     }
 
     pub fn draw(&self, screen: &mut Screen) {
@@ -615,55 +829,11 @@ impl RawViewPanel {
             let width = (line_width(line) - indent).max(1);
             region.chgat(screen, Point::new(y, indent), width, A_REVERSE);
         }
-    }
-
-    /// Start the `recenter` cycle over.
-    pub fn reset_recenter(&mut self) {
-        self.recenter_step = 0;
-    }
-
-    /// Scroll so that the cursor line is in the middle, at the top or at the
-    /// bottom of the screen, depending on `recenter_step`. The view still
-    /// doesn't scroll past the end of the document (see [`Self::clamp`]).
-    fn recenter(&mut self) {
-        let height = self.region.height().max(1);
-        self.offset.y = match self.recenter_step {
-            0 => self.cursor - height / 2,
-            1 => self.cursor,
-            _ => self.cursor - height + 1,
-        };
-        self.recenter_step = (self.recenter_step + 1) % 3;
-    }
-
-    /// Perform a scrolling action. Returns `false` if `action` is not
-    /// handled by the panel itself.
-    pub fn do_action(&mut self, action: RawViewAction) -> bool {
-        use RawViewAction::*;
-        let page = self.region.height().max(1);
-        if action != Recenter {
-            self.recenter_step = 0;
+        if let Some((p, len)) = self.search_match {
+            let color = self.search_background.unwrap_or(DEFAULT_SEARCH_BACKGROUND);
+            let pos = Point::new(p.y - self.offset.y, p.x);
+            region.highlight(screen, pos, len as i32, color);
         }
-        match action {
-            Recenter => self.recenter(),
-            Up => self.cursor -= 1,
-            Down => self.cursor += 1,
-            Left => self.offset.x -= HORIZONTAL_STEP,
-            Right => self.scroll_right(),
-            FirstLine => self.cursor = 0,
-            LastLine => self.cursor = self.len(),
-            NextPage => {
-                self.offset.y += page;
-                self.cursor += page;
-            }
-            PrevPage => {
-                self.offset.y -= page;
-                self.cursor -= page;
-            }
-            FirstCol => self.offset.x = 0,
-            Enter | CopyContent => return false,
-        }
-        self.clamp();
-        true
     }
 }
 
@@ -792,6 +962,61 @@ mod tests {
     }
 
     #[test]
+    fn search_centers_match_lines_off_screen() {
+        let mut nav = RawViewNav::default();
+        nav.set_size(Point::new(10, 20));
+        nav.begin(102, RawViewState::default());
+        nav.show_search_match(Some((Point::new(50, 2), 2)));
+        assert_eq!((nav.cursor, nav.offset.y), (50, 45));
+        // Visible: no scrolling.
+        nav.show_search_match(Some((Point::new(53, 2), 2)));
+        assert_eq!((nav.cursor, nav.offset.y), (53, 45));
+        // Not past the end.
+        nav.show_search_match(Some((Point::new(101, 0), 1)));
+        assert_eq!((nav.cursor, nav.offset.y), (101, 92));
+        // Horizontally, scroll only as far as necessary.
+        nav.show_search_match(Some((Point::new(101, 100), 6)));
+        assert_eq!(nav.offset.x, 86);
+        nav.show_search_match(Some((Point::new(101, 95), 6)));
+        assert_eq!(nav.offset.x, 86);
+        nav.show_search_match(Some((Point::new(101, 2), 6)));
+        assert_eq!(nav.offset.x, 2);
+        // The start of a match wider than the screen stays visible.
+        nav.show_search_match(Some((Point::new(101, 100), 50)));
+        assert_eq!(nav.offset.x, 100);
+    }
+
+    #[test]
+    fn search_in_the_document() {
+        let d = doc(r#"{"ab": ["xab", "AB"]}"#);
+        // {
+        //   "ab": [
+        //     "xab",
+        //     "AB"
+        //   ]
+        // }
+        let m = Matcher::new("ab");
+        assert_eq!(
+            d.search(&m, Point::new(-1, -1), true),
+            Some(Point::new(1, 3))
+        );
+        assert_eq!(d.search(&m, Point::new(1, 4), true), Some(Point::new(2, 6)));
+        assert_eq!(d.search(&m, Point::new(2, 7), true), Some(Point::new(3, 5)));
+        assert_eq!(d.search(&m, Point::new(3, 6), true), None);
+        let last = Point::new(i32::MAX, i32::MAX);
+        assert_eq!(d.search(&m, last, false), Some(Point::new(3, 5)));
+        assert_eq!(
+            d.search(&m, Point::new(3, -1), false),
+            Some(Point::new(2, 6))
+        );
+        assert_eq!(
+            d.search(&Matcher::new("AB"), last, false),
+            Some(Point::new(3, 5))
+        );
+        assert_eq!(d.search(&Matcher::new("aB"), last, false), None);
+    }
+
+    #[test]
     fn cursor_scrolls() {
         let mut p = RawViewPanel::default();
         p.resize(Region::new(Point::ZERO, Point::new(3, 20)));
@@ -808,9 +1033,10 @@ mod tests {
         assert_eq!((p.cursor, p.offset.y), (0, 0));
         p.do_action(RawViewAction::Up);
         assert_eq!((p.cursor, p.offset.y), (0, 0));
-        assert_eq!(p.selected_path(), vec![]);
+        let path = |p: &RawViewPanel| p.doc.as_ref().unwrap().path_at(p.cursor as usize);
+        assert_eq!(path(&p), vec![]);
         p.do_action(RawViewAction::Down);
-        assert_eq!(p.selected_path(), vec![TableKey::Int(0)]);
+        assert_eq!(path(&p), vec![TableKey::Int(0)]);
     }
 
     #[test]

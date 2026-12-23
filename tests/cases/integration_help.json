@@ -72,7 +72,7 @@
         "│ C-l            recenter             Scroll so that the selected row… │",
         "│ M-l            recenter_horizontal  Scroll so that the selected col… │",
         "│ <end> C-e      last_col             Jump to last column              │",
-        "└─────────────────────────────────────────────── ESC: close · 1-12/42 ─┘",
+        "└─────────────────────────────────────────────── ESC: close · 1-12/51 ─┘",
         ">                                                                       ",
         "                                                                        "
       ]
@@ -98,7 +98,7 @@
         "│ e              expand_col           Expand the selected column       │",
         "│ A              expand_all_rows      Expand all rows by one level     │",
         "│ a              expand_all_cols      Expand all columns by one level  │",
-        "└────────────────────────────────────────────── ESC: close · 13-24/42 ─┘",
+        "└────────────────────────────────────────────── ESC: close · 13-24/51 ─┘",
         ">                                                                       ",
         "                                                                        "
       ]
@@ -124,7 +124,7 @@
         "│ e              expand_col           Expand the selected column       │",
         "│ A              expand_all_rows      Expand all rows by one level     │",
         "│ a              expand_all_cols      Expand all columns by one level  │",
-        "└────────────────────────────────────────────── ESC: close · 13-24/42 ─┘",
+        "└────────────────────────────────────────────── ESC: close · 13-24/51 ─┘",
         ">                                                                       ",
         "                                                                        "
       ]
@@ -180,7 +180,7 @@
         "│ C-l            recenter         Scroll so that the cursor line is i… │",
         "│ <home> C-a     first_col        Scroll back to the start of the lin… │",
         "│ RET            enter            Enter the value under the cursor by… │",
-        "└─────────────────────────────────────────────── ESC: close · 1-12/23 ─┘",
+        "└─────────────────────────────────────────────── ESC: close · 1-12/32 ─┘",
         ">                                                                       ",
         "                                                                 1-10/10"
       ]
