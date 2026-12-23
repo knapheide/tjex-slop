@@ -343,7 +343,9 @@ mod tests {
     #[test]
     fn dispatch() {
         let mut p = page("prompt");
-        let shown = key(&mut p, "\n");
+        // Return only adds to the command history; C-g re-runs.
+        assert_eq!(key(&mut p, "\n")["effects"], json!([]));
+        let shown = key(&mut p, "\x07");
         assert_eq!(shown["effects"][0]["type"], "run");
         assert_eq!(key(&mut p, "KEY_F(5)")["handled"], false);
         assert_eq!(key(&mut p, "M-w")["effects"][0]["type"], "copy_text");

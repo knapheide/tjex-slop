@@ -14,13 +14,14 @@ use std::ops::DerefMut;
 use serde::{Deserialize, Serialize};
 
 use crate::bindings::{FunctionInfo, KeyBindings};
+use crate::command_history::CommandHistory;
 use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewNav, RawViewState, raw_view_bindings};
 use crate::search::{Find, ISearch, SearchAction, search_bindings};
 use crate::table_actions::{Rewritten, rewrites_prompt};
 use crate::table_nav::{NavResult, TableNav, TableShape, TableState, TableView};
 use crate::table_panel::{TableAction, table_bindings};
-use crate::text_panel::{PromptAction, TextEditPanel, inserted_char, prompt_bindings};
+use crate::text_panel::{PromptAction, PromptEdit, TextEditPanel, inserted_char, prompt_bindings};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GlobalAction {
@@ -53,7 +54,7 @@ pub fn global_bindings() -> KeyBindings<GlobalAction> {
         AddToHistory,
     );
     b.add(
-        &["g", "\n", "C-g"],
+        &["g", "C-g"],
         "reload",
         Some("Re-run the current filter."),
         Reload,
@@ -186,6 +187,8 @@ pub struct Session<T, R> {
     pub table: T,
     pub raw_view: R,
     pub prompt: TextEditPanel,
+    /// Filters submitted with `⏎` in the prompt, browsed with `↑`/`↓`.
+    command_history: CommandHistory<PromptEdit>,
     active: Panel,
     /// What the main area shows, and so what `toggle_active` switches to from
     /// the prompt: the table or the raw view.
@@ -231,6 +234,7 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
             table,
             raw_view,
             prompt: TextEditPanel::new(command),
+            command_history: CommandHistory::default(),
             active: Panel::Table,
             main: Panel::Table,
             command: None,
@@ -490,11 +494,23 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
     }
 
     fn do_prompt(&mut self, action: PromptAction, effects: &mut Effects) {
-        if action == PromptAction::Copy {
-            let text = self.prompt.content();
-            effects.push(Effect::CopyText { text });
-        } else {
-            self.prompt.do_action(action);
+        match action {
+            PromptAction::Copy => {
+                let text = self.prompt.content();
+                effects.push(Effect::CopyText { text });
+            }
+            PromptAction::HistoryPrev => {
+                if let Some(edit) = self.command_history.older(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
+                }
+            }
+            PromptAction::HistoryNext => {
+                if let Some(edit) = self.command_history.newer(self.prompt.edit()) {
+                    self.prompt.set_edit(edit);
+                }
+            }
+            PromptAction::Submit => self.command_history.push(self.prompt.edit()),
+            action => self.prompt.do_action(action),
         }
     }
 
@@ -893,7 +909,26 @@ mod tests {
         let mut s = session();
         assert_eq!(runs(&keys(&mut s, &["M-o"])), [""]);
         assert_eq!(runs(&keys(&mut s, &[".", "a", "C-a"])), [".", ".a"]);
-        assert_eq!(runs(&keys(&mut s, &["\n"])), [".a"]);
+        // Return only adds to the command history; C-g re-runs.
+        assert!(runs(&keys(&mut s, &["\n"])).is_empty());
+        assert_eq!(runs(&keys(&mut s, &["C-g"])), [".a"]);
+    }
+
+    #[test]
+    fn command_history() {
+        let mut s = session();
+        keys(
+            &mut s,
+            &["M-o", ".", "a", "\n", "C-a", "C-k", ".", "b", "\n"],
+        );
+        // Up right after submitting skips the identical newest entry, and runs the filter.
+        assert_eq!(runs(&keys(&mut s, &["KEY_UP"])), [".a"]);
+        assert_eq!(s.prompt.content(), ".a");
+        // Each entry has its own undo history: undo stays within ".a".
+        keys(&mut s, &["x", "C-_"]);
+        assert_eq!(s.prompt.content(), ".a");
+        keys(&mut s, &["KEY_DOWN"]);
+        assert_eq!(s.prompt.content(), ".b");
     }
 
     #[test]

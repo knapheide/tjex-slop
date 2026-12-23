@@ -37,6 +37,7 @@ This has three consequences that shape the whole design:
 | `help.rs` | The help overlay: which hotkeys are available in the active panel (global keys minus those shadowed by the panel or by text input in the prompt), laid out in a scrollable box, and its own key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
+| `command_history.rs` | Shell-like history of submitted prompt commands (`↑`/`↓`). |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
 | `search.rs` | Emacs-style incremental search (§8a): `ISearch`, the steps of one search, which asks the frontend to `Find` each match; `Matcher` (smart case); the search key bindings. |
 | `screen.rs` | A curses-like in-memory character buffer and clipped, scrollable `Region`s. |
@@ -322,7 +323,7 @@ Keys during a search also start the recenter cycles (`C-l`) over, since a search
 **Showing a match.** `TableNav::show_search_match` and `RawViewNav::show_search_match` move the cursor to the match (a header match only along its header) and center a row or line that is off screen, without scrolling past the end; horizontally they scroll only as far as necessary.
 The panels (and the page) draw the match with `search_background` and the search prompt over the status line; the terminal's raw view position indicator is left out while it would cover it.
 
-## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
+## 9. The prompt editor (`text_panel.rs`, `history.rs`, `command_history.rs`, `kill_ring.rs`)
 
 `TextEditPanel` is a single-line editor over a `Vec<char>` with emacs bindings and horizontal scrolling.
 The scroll offset is recomputed on every cursor move and on resize, so the cursor is always visible, even when the initial `--command` is longer than the prompt or the terminal narrows.
@@ -335,6 +336,14 @@ So one undo reverts one run of typing in one place, and one undo reverts one tab
 States compare equal by content only, so cursor-only differences don't create history entries.
 
 **Kill ring.** Consecutive kills are merged into one entry (prepended for backward kills, appended for forward kills); `C-y` yanks, and `M-y` immediately after a yank replaces the yanked text with the previous entry.
+
+**Command history.** Separate from undo: `⏎` in the prompt pushes the filter to an in-memory `CommandHistory` in the `Session`, so both frontends have it (deduplicated: a repeat moves to the newest position); it does not re-run jq.
+`↑`/`↓` browse it.
+Every entry and the draft (the line typed before browsing started) is a slot holding a `PromptEdit`: content, cursor and undo `History`.
+Moving swaps the prompt's `PromptEdit` into its slot and the target's out, so edits are kept per entry for the session, and undo and `ESC` never leave the current entry.
+An entry gets a fresh `PromptEdit` on its first visit, except that a submitted filter keeps the one it was built with, so undo after `⏎` still walks back up the navigation path.
+The newest entry is skipped when it equals the prompt (or the draft on the way down), so `↑` right after `⏎` goes straight to the previous filter.
+Table actions do not add entries.
 
 ## 10. Rendering (`screen.rs`, `main.rs`)
 
@@ -363,7 +372,7 @@ This keeps config files from the Python version valid.
    In the prompt, an unbound printable character is inserted.
 2. Anything unhandled is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view, help).
 
-This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "reload" in the prompt, and `q` is typed into the prompt but quits from the table.
+This is why `⏎` means "enter cell" in the table (and "enter" in the raw view) but "submit" (add to command history) in the prompt, and `q` is typed into the prompt but quits from the table.
 
 While the help overlay is open, it takes every key first: its own `[bindings.help]` scroll or close it, a key bound to the global `help` closes it, one bound to `quit` quits, and everything else is ignored.
 The overlay lists what this dispatch would do right now: the active panel's functions, then the global ones with the keys removed that step 1 already consumes (a panel binding of the same key, or text input in the prompt).

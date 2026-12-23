@@ -77,6 +77,32 @@ impl TextEditPanelState {
     }
 }
 
+/// The prompt's content, cursor and undo history, so that it can be set aside and
+/// restored later (see [`crate::command_history::CommandHistory`]).
+#[derive(Clone, Debug)]
+pub struct PromptEdit {
+    state: TextEditPanelState,
+    history: History<TextEditPanelState>,
+}
+
+impl crate::command_history::Slot for PromptEdit {
+    /// A prompt showing `command`, with an empty undo history.
+    fn fresh(command: &str) -> Self {
+        let state = TextEditPanelState {
+            content: command.to_string(),
+            cursor: command.chars().count(),
+        };
+        PromptEdit {
+            history: History::new(state.clone()),
+            state,
+        }
+    }
+
+    fn content(&self) -> &str {
+        &self.state.content
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PromptAction {
     Undo,
@@ -95,6 +121,9 @@ pub enum PromptAction {
     Home,
     Yank,
     Rotate,
+    HistoryPrev,
+    HistoryNext,
+    Submit,
 }
 
 pub fn prompt_bindings() -> KeyBindings<PromptAction> {
@@ -146,6 +175,19 @@ pub fn prompt_bindings() -> KeyBindings<PromptAction> {
     b.add(&["KEY_HOME", "C-a"], "home", None, Home);
     b.add(&["C-y"], "yank", None, Yank);
     b.add(&["M-y"], "rotate", None, Rotate);
+    b.add(
+        &["KEY_UP"],
+        "history_prev",
+        Some("Previous command in history"),
+        HistoryPrev,
+    );
+    b.add(
+        &["KEY_DOWN"],
+        "history_next",
+        Some("Next command in history"),
+        HistoryNext,
+    );
+    b.add(&["\n"], "submit", Some("Add command to history"), Submit);
     b
 }
 
@@ -234,6 +276,20 @@ impl TextEditPanel {
         self.set_cursor(cursor);
     }
 
+    /// The content, cursor and undo history, to be restored with [`Self::set_edit`].
+    pub fn edit(&self) -> PromptEdit {
+        PromptEdit {
+            state: self.state(),
+            history: self.history.clone(),
+        }
+    }
+
+    /// Replace content, cursor and undo history.
+    pub fn set_edit(&mut self, edit: PromptEdit) {
+        self.history = edit.history;
+        self.set_state(edit.state, false, false);
+    }
+
     pub fn undo(&mut self) {
         let state = self.history.pop(self.state());
         self.set_state(state, false, false);
@@ -244,14 +300,15 @@ impl TextEditPanel {
         self.set_state(state, false, false);
     }
 
-    /// Perform an editing action. `Copy` has to be handled by the caller.
+    /// Perform an editing action.
+    /// `Copy`, `HistoryPrev`, `HistoryNext` and `Submit` have to be handled by the caller.
     pub fn do_action(&mut self, action: PromptAction) {
         use PromptAction::*;
         let cursor = self.cursor as isize;
         match action {
             Undo => self.undo(),
             Redo => self.redo(),
-            Copy => {}
+            Copy | HistoryPrev | HistoryNext | Submit => {}
             KillLine => self.delete(self.content.len() as isize, true),
             DeleteNextChar => self.delete(cursor + 1, false),
             DeleteNextWord => self.delete(self.next_word() as isize, true),
