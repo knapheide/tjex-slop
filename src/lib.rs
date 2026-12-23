@@ -15,6 +15,7 @@ pub mod log;
 pub mod point;
 pub mod raw_view;
 pub mod screen;
+pub mod search;
 pub mod session;
 pub mod table_actions;
 pub mod table_nav;

@@ -11,6 +11,8 @@ use tjex::json_table::{Table, TableCell, TableKey, json_to_table};
 use tjex::point::Point;
 use tjex::raw_view::RawDoc;
 use tjex::screen::{A_BOLD, A_NORMAL, Attr, Region, Screen};
+use tjex::search::Matcher;
+use tjex::session::Panel;
 use tjex::table_actions::{rewrite, rewrites_prompt};
 use tjex::table_nav::{TableState, TableView};
 use tjex::table_panel::{TableAction, outer_keys_arrow};
@@ -54,6 +56,14 @@ pub enum Request {
     /// `prompt` with the selector of the value on `line` of the raw view
     /// appended, or `null` for the root and for a plain string.
     RawEnter { prompt: String, line: usize },
+    /// A search step (see `tjex::session::Effect::Search`).
+    Search {
+        panel: Panel,
+        query: String,
+        from: Point,
+        forward: bool,
+        view: TableView,
+    },
 }
 
 /// Text with a style, as `[text, style]`. `style` packs the attribute flags
@@ -181,6 +191,21 @@ impl Data {
                 Ok(json!({ "prompt": self.doc()?.enter(&prompt, line) }))
             }
             Request::RawText => Ok(json!({ "text": self.doc()?.text() })),
+            Request::Search {
+                panel,
+                query,
+                from,
+                forward,
+                view,
+            } => {
+                let matcher = Matcher::new(&query);
+                let found = match panel {
+                    Panel::Table => self.shown(view)?.search(&matcher, from, forward),
+                    Panel::RawView => self.doc()?.search(&matcher, from, forward),
+                    Panel::Prompt => None,
+                };
+                Ok(json!({ "found": found }))
+            }
         }
     }
 

@@ -8,7 +8,7 @@
 :root {
   color-scheme: dark;
   --bg: #101214; --fg: #d8dadd; --dim: #8b929b; --side: #16191d; --line: #262a30; --line2: #323842;
-  --accent: #8fb4ff; --cross: #303030;
+  --accent: #8fb4ff; --cross: #303030; --match: #870087;
   --c1: #ff7b86; --c2: #9ece6a; --c3: #d7b56d; --c4: #7dcfff; --c5: #c49bf2;
   --mono: ui-monospace, "JetBrains Mono", "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -35,6 +35,10 @@ button, input { font: inherit; color: inherit; }
 .cur .f1 { background: var(--c1); } .cur .f2 { background: var(--c2); } .cur .f3 { background: var(--c3); }
 .cur .f4 { background: var(--c4); } .cur .f5 { background: var(--c5); }
 .cur span { color: var(--bg) !important; opacity: 1 !important; }
+/* The current search match, like search_background (90) in the terminal. */
+.match { background: var(--match) !important; }
+.match span { background: transparent !important; }
+.cur.match span, .cur .match { color: var(--fg) !important; }
 .f1 { color: var(--c1); } .f2 { color: var(--c2); } .f3 { color: var(--c3); } .f4 { color: var(--c4); } .f5 { color: var(--c5); }
 .a1 { font-weight: 700; } .a2 { opacity: .55; } .a4 { text-decoration: underline; }
 #detail { white-space: pre-wrap; opacity: .6; max-height: 40vh; overflow: auto; }
@@ -299,6 +303,7 @@ const S = {
   cursor: { y: 0, x: 0 },      // of the table on screen
   raw: { gen: 0, lines: new Map(), requested: new Set() }, // lines of the raw view fetched so far
   notice: null,                // shown instead of the next successful filter's message (e.g. a broken shared link)
+  status: "",                  // the last message, shown again after a search
 };
 
 const RH = 20; // one terminal line
@@ -317,7 +322,9 @@ function measure() {
 /** Like Tjex::set_status: the first line in the status line, the rest above the prompt. */
 function setStatus(msg) {
   const [first, ...rest] = msg.split("\n");
-  $("status").textContent = first;
+  S.status = first;
+  // While searching, the status line shows the search prompt.
+  if (!S.now || S.now.search === null) $("status").textContent = first;
   $("detail").textContent = rest.join("\n");
 }
 
@@ -354,6 +361,8 @@ function show(now, layout) {
   S.now = now;
   if (!before || before.prompt.text !== now.prompt.text || before.prompt.cursor !== now.prompt.cursor) renderPrompt();
   $("save").disabled = !now.has_output;
+  if (now.search !== null) $("status").textContent = now.search;
+  else if (before && before.search !== null) $("status").textContent = S.status;
   // While `pending`, the table on screen is not the one that the session means.
   if (!now.table.pending) {
     if (layout) setTable(layout);
@@ -411,6 +420,11 @@ const EFFECTS = {
   copy_output: () => askFor({ op: "output" }, ({ text }) => copy(text)),
   copy_cell: ({ cursor }) => askFor({ op: "cell", cursor }, ({ text }) => copy(text)),
   copy_raw_view: () => askFor({ op: "raw_text" }, ({ text }) => copy(text)),
+  // Always answer, so that the session stops waiting (no table: no match).
+  search: async ({ id, panel, query, from, forward, view }) => {
+    const res = await ask({ op: "search", panel, query, from, forward, view });
+    if (res) session({ op: "search_found", id, found: res.ok ? res.ok.found : null });
+  },
   help: () => toggleHelp(),
   // A page can't do these.
   quit: () => {}, add_to_history: () => {},
@@ -504,14 +518,25 @@ function sizeStage() {
   st.style.height = g.clientHeight + "px";
 }
 
-function spans(el, sp) {
+/** Append styled spans; the characters in `mark` ([start, end)) are a search match. */
+function spans(el, sp, mark) {
+  let pos = 0;
   for (const [text, style] of sp) {
-    const s = document.createElement("span");
-    s.textContent = text;
     let cls = style >> 4 ? "f" + (style >> 4) : "";
     for (const bit of [1, 2, 4]) if (style & bit) cls += " a" + bit;
-    if (cls) s.className = cls.trim();
-    el.appendChild(s);
+    const chars = [...text], end = pos + chars.length;
+    const pieces = mark && mark[0] < end && mark[1] > pos
+      ? [[0, mark[0] - pos, ""], [mark[0] - pos, mark[1] - pos, " match"], [mark[1] - pos, chars.length, ""]]
+      : [[0, chars.length, ""]];
+    for (const [a, b, m] of pieces) {
+      const from = Math.max(0, a), to = Math.min(chars.length, b);
+      if (to <= from && pieces.length > 1) continue;
+      const s = document.createElement("span");
+      s.textContent = chars.slice(from, to).join("");
+      if (cls || m) s.className = (cls + m).trim();
+      el.appendChild(s);
+    }
+    pos = end;
   }
 }
 
@@ -545,6 +570,9 @@ function drawNow() {
 
   const frag = document.createDocumentFragment();
   const cur = S.cursor;
+  // The cell or header of the current search match (-1 for a header).
+  const match = S.now.table.search_match;
+  const isMatch = (i, j) => match !== null && match.y === i && match.x === j;
   // Highlighted row and column (h), behind everything else.
   if (active && cross && t.cols) {
     frag.appendChild(el("band", 0, RH * (cur.y + 1) - sy, (colX[t.cols] - 1) * CW - sx, RH));
@@ -555,6 +583,7 @@ function drawNow() {
     for (let j = c0; j < c1; j++) {
       const d = el("cell", left(j), y, t.widths[j + 1] * CW, RH);
       if (active && i === cur.y && j === cur.x) d.classList.add("cur");
+      if (isMatch(i, j)) d.classList.add("match");
       if (row && row.cells[j]) spans(d, row.cells[j]);
       d.dataset.r = i; d.dataset.c = j;
       frag.appendChild(d);
@@ -572,12 +601,14 @@ function drawNow() {
     const row = S.rows.get(i);
     const d = el("cell", 0, RH * (i + 1) - sy, headerW * CW, RH);
     if (row) spans(d, row.header);
+    if (isMatch(i, -1)) d.classList.add("match");
     d.dataset.r = i;
     frag.appendChild(d);
   }
   for (let j = c0; j < c1; j++) {
     const d = el("cell", left(j), 0, t.widths[j + 1] * CW, RH);
     spans(d, t.col_headers[j]);
+    if (isMatch(-1, j)) d.classList.add("match");
     d.dataset.c = j;
     frag.appendChild(d);
   }
@@ -636,11 +667,14 @@ function drawRaw() {
   }
   const frag = document.createDocumentFragment();
   const active = document.activeElement === $("raw");
+  // The current search match: [{ y, x }, length].
+  const match = S.now.raw.search_match;
   for (let i = first; i < end; i++) {
     const d = document.createElement("div");
     d.className = "rline";
     d.dataset.line = i;
     const line = R.lines.get(i);
+    const mark = match && match[0].y === i ? [match[0].x, match[0].x + match[1]] : null;
     if (line && active && i === cursor) {
       // Like the terminal: the cursor line's text in reverse, without the indentation.
       const text = line.map(([t]) => t).join("");
@@ -649,9 +683,9 @@ function drawRaw() {
       d.append(" ".repeat(indent));
       const cur = document.createElement("span");
       cur.className = "cur";
-      spans(cur, rest ? splitSpans(line, indent) : [[" ", 0]]);
+      spans(cur, rest ? splitSpans(line, indent) : [[" ", 0]], mark && [mark[0] - indent, mark[1] - indent]);
       d.appendChild(cur);
-    } else if (line) spans(d, line);
+    } else if (line) spans(d, line, mark);
     frag.appendChild(d);
   }
   $("rawlines").replaceChildren(frag);
@@ -886,7 +920,7 @@ const KEY_SYMBOLS = {
 const fmtKey = (k) => { const m = /^(M-)?([\s\S]*)$/.exec(k); return (m[1] || "") + (KEY_SYMBOLS[m[2]] ?? m[2]); };
 
 function renderHotkeys(hotkeys) {
-  const titles = { global: "Global", prompt: "In Prompt", table: "In Table", raw_view: "In Raw View" };
+  const titles = { global: "Global", prompt: "In Prompt", table: "In Table", raw_view: "In Raw View", search: "While Searching" };
   const table = document.createElement("table");
   table.className = "keys";
   for (const { panel, functions } of hotkeys) {
@@ -904,7 +938,13 @@ function renderHotkeys(hotkeys) {
       tr.insertCell().appendChild(keys);
       for (const k of f.keys) { const kbd = document.createElement("kbd"); kbd.textContent = fmtKey(k); keys.appendChild(kbd); }
       const what = tr.insertCell();
-      {
+      if (panel === "search") {
+        // Only meaningful during a search: listed, but not run from here.
+        const name = document.createElement("span");
+        name.className = "fn";
+        name.textContent = f.name;
+        what.appendChild(name);
+      } else {
         const b = document.createElement("button");
         b.className = "fn";
         b.textContent = f.name;

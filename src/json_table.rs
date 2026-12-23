@@ -8,12 +8,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::{Result, TjexError};
-use crate::json::{Hex, Num, dumps_str};
+use crate::json::{Hex, Num, dumps_str, python_float_repr};
 use crate::point::Point;
 use crate::screen::{
     A_DIM, A_NORMAL, A_UNDERLINE, Attr, COLOR_BLUE, COLOR_GREEN, COLOR_MAGENTA, COLOR_RED,
     COLOR_YELLOW, Region, Screen, color_pair,
 };
+use crate::search::Matcher;
 use crate::table_nav::{TableShape, TableView};
 
 /// Key of a table row or column.
@@ -483,6 +484,20 @@ impl JsonCellFormatter {
 }
 
 impl JsonCellFormatter {
+    /// The text that a search matches `cell` against: the full text of a
+    /// string cell, integers in this column's format (headers always in
+    /// decimal) and other numbers as in json.
+    pub fn search_text(&self, cell: &TableCell, header: bool) -> String {
+        match cell {
+            TableCell::Str(c) => c.s.clone(),
+            TableCell::Num(Num::Int(s)) if !header && self.int_format != IntFormat::Decimal => {
+                self.format_hex(&Hex::from_decimal(s), usize::MAX)
+            }
+            TableCell::Num(Num::Int(s)) => s.clone(),
+            TableCell::Num(Num::Float(f)) => python_float_repr(*f),
+        }
+    }
+
     /// Hex representation of an integer in this column, truncated on the
     /// left (keeping the sign) if it is longer than `width`.
     fn format_hex(&self, h: &Hex, width: usize) -> String {
@@ -612,6 +627,61 @@ impl Table {
             (Some(row), Some(col)) => Ok((row, col)),
             _ => Err(TjexError::new("Table is empty")),
         }
+    }
+}
+
+/// Search positions are cells as the table is shown, with `-1` for the
+/// headers: the column headers are row `-1`, the row headers column `-1`.
+/// They are numbered row by row, so that a column out of range of a row
+/// continues in the next or previous row (see [`crate::search::Find`]).
+impl Table {
+    fn search_width(&self) -> i64 {
+        self.col_keys.len() as i64 + 1
+    }
+
+    fn search_index(&self, p: Point) -> i64 {
+        (p.y as i64 + 1) * self.search_width() + p.x as i64 + 1
+    }
+
+    fn search_point(&self, index: i64) -> Point {
+        let w = self.search_width();
+        Point::new((index / w - 1) as i32, (index % w - 1) as i32)
+    }
+
+    fn search_text(&self, p: Point) -> Option<String> {
+        let formatters = &self.col_formatters;
+        match (p.y, p.x) {
+            (-1, -1) => None,
+            (-1, x) => {
+                let x = x as usize;
+                Some(formatters[x + 1].search_text(&self.col_headers[x], true))
+            }
+            (y, -1) => Some(formatters[0].search_text(&self.row_headers[y as usize], true)),
+            (y, x) => {
+                let cell = (self.content.get(&self.row_keys[y as usize])?)
+                    .get(&self.col_keys[x as usize])?;
+                Some(formatters[x as usize + 1].search_text(cell, false))
+            }
+        }
+    }
+
+    /// The first cell or header whose text matches, at `from` or after it
+    /// (at `from` or before it, if not `forward`), without wrapping around.
+    pub fn search(&self, matcher: &Matcher, from: Point, forward: bool) -> Option<Point> {
+        if self.col_formatters.is_empty() {
+            return None;
+        }
+        let total = (self.row_keys.len() as i64 + 1) * self.search_width();
+        let from = self.search_index(from).clamp(0, total);
+        let found = |&i: &i64| {
+            (self.search_text(self.search_point(i))).is_some_and(|text| matcher.is_match(&text))
+        };
+        let index = if forward {
+            (from..total).find(found)
+        } else {
+            (0..(from + 1).min(total)).rev().find(found)
+        };
+        index.map(|i| self.search_point(i))
     }
 }
 

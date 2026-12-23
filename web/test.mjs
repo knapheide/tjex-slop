@@ -385,6 +385,7 @@ const seen = (page) => page.evaluate(() => {
     headers: [...document.querySelectorAll("#stage .cell[data-c]:not([data-r])")].map((d) => d.textContent),
     column0: [...document.querySelectorAll('#stage .cell[data-r][data-c="1"]')].map((d) => d.textContent),
     bands: document.querySelectorAll("#stage .band").length,
+    match: [...document.querySelectorAll("#stage .match, #raw:not([hidden]) .match")].map((d) => d.textContent).join(""),
   };
 });
 
@@ -414,6 +415,66 @@ async function openText(text) {
 
 const keys = async (page, ...ks) => { for (const k of ks) await page.keyboard.press(k); };
 const SMALL = '[{"a":1,"b":"x","n":{"p":10,"q":[1,2]}},{"a":22,"b":"y"},{"a":255,"b":"z"}]';
+
+test("seen: searching the table", async () => {
+  const { page, errors } = await openText(SMALL);
+  const url = page.url();
+  await keys(page, "Control+s");
+  await see(page, { status: "I-search: ", match: "", cursor: "{…}" });
+  await keys(page, "2");
+  await see(page, { status: "I-search: 2", match: " 22", cursor: " 22" });
+  // Row by row, headers included: a row header match moves the cursor along its row.
+  await keys(page, "Control+s");
+  await see(page, { status: "I-search: 2", match: "2", cursor: "255" });
+  await keys(page, "Control+s");
+  await see(page, { match: "255", cursor: "255" });
+  await keys(page, "Control+s");
+  await see(page, { status: "Failing I-search: 2", match: "255" });
+  await keys(page, "Control+s");
+  await see(page, { status: "Wrapped I-search: 2", match: " 22" });
+  // C-g first removes what doesn't match, then goes back to where the search started.
+  await keys(page, "x");
+  await see(page, { status: "Failing wrapped I-search: 2x", match: " 22" });
+  await keys(page, "Control+g");
+  await see(page, { status: "Wrapped I-search: 2", match: " 22" });
+  await keys(page, "Control+g");
+  await see(page, { status: "", match: "", cursor: "{…}" });
+  // Typed faster than the worker answers; Enter keeps the cursor at the match.
+  await keys(page, "/");
+  await page.keyboard.type("Z");
+  await see(page, { status: "Failing I-search: Z" });
+  await keys(page, "Backspace");
+  await page.keyboard.type("z");
+  await keys(page, "Enter");
+  await see(page, { status: "", match: "", cursor: "z" });
+  await keys(page, "Control+r");
+  await page.keyboard.type("x");
+  await see(page, { status: "I-search backward: x", match: "x", cursor: "x" });
+  // Other keys end the search and do what they usually do.
+  await keys(page, "ArrowDown");
+  await see(page, { status: "", match: "", cursor: "y" });
+  assert.equal(page.url(), url, "C-s and C-r neither saved nor reloaded the page");
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test("seen: searching the raw view", async () => {
+  const { page, errors } = await openText(SMALL);
+  await keys(page, "Tab");
+  await see(page, { raw: true, cursor: "[" });
+  await keys(page, "Control+s");
+  await page.keyboard.type("22");
+  await see(page, { status: "I-search: 22", match: "22", cursor: '"a": 22,' });
+  await keys(page, "Escape");
+  await see(page, { status: "", match: "", cursor: "[" });
+  await keys(page, "Alt+Shift+>", "Control+r");
+  await page.keyboard.type("q");
+  await see(page, { status: "I-search backward: q", match: "q" });
+  await keys(page, "Enter", "Enter");
+  await see(page, { prompt: ".[0].n.q", raw: true });
+  assert.deepEqual(errors, []);
+  await page.close();
+});
 
 test("seen: moving the cursor", async () => {
   const { page, errors } = await openText(SMALL);

@@ -133,6 +133,9 @@ pub struct TableNav {
     pub(crate) recenter_step: u8,
     /// Position of the next `recenter_horizontal` in its center / left / right cycle.
     recenter_x_step: u8,
+    /// The cell or header of the current search match (see
+    /// [`crate::json_table::Table::search`]).
+    pub search_match: Option<Point>,
 }
 
 impl TableNav {
@@ -157,6 +160,7 @@ impl TableNav {
             awaiting: None,
             recenter_step: 0,
             recenter_x_step: 0,
+            search_match: None,
         }
     }
 
@@ -337,6 +341,44 @@ impl TableNav {
         self.clamp_cursor();
     }
 
+    /// Go back to an earlier cursor and scroll offset in the same view.
+    pub fn restore(&mut self, state: TableState) {
+        self.cursor = self.to_data(state.cursor);
+        self.base = state.content_base;
+        self.clamp_cursor();
+    }
+
+    /// Show a search match (or none): move the cursor to its cell, or along
+    /// its header, and center its row if it is off screen. Horizontally,
+    /// scroll only as far as necessary. A column header match doesn't scroll
+    /// vertically.
+    pub fn show_search_match(&mut self, m: Option<Point>) {
+        self.search_match = m;
+        let Some(p) = m else {
+            return;
+        };
+        if p.y >= 0 {
+            self.cursor.y = p.y;
+        }
+        if p.x >= 0 {
+            self.cursor.x = p.x;
+        }
+        self.clamp_to_table();
+        let height = self.content_size().y.max(self.cell.y);
+        let (top, bottom) = (
+            self.cursor.y * self.cell.y,
+            (self.cursor.y + 1) * self.cell.y,
+        );
+        if p.y >= 0
+            && self.awaiting.is_none()
+            && (top < self.base.y || bottom > self.base.y + height)
+        {
+            let max_y = (self.rows * self.cell.y - height).max(0);
+            self.base.y = (top - height / self.cell.y / 2 * self.cell.y).clamp(0, max_y);
+        }
+        self.clamp_cursor();
+    }
+
     /// Start the `recenter` and `recenter_horizontal` cycles over.
     pub fn reset_recenter(&mut self) {
         self.recenter_step = 0;
@@ -468,6 +510,43 @@ mod tests {
             view: nav.view(),
             rows,
             widths: vec![6; cols + 1],
+        }
+    }
+
+    /// A 100 x 3 table with 11 rows below the column headers, in `cell` units.
+    fn tall(cell: i32) -> TableNav {
+        let mut nav = TableNav::new(50);
+        nav.cell = Point::new(cell, cell);
+        nav.size = Point::new(12 * cell, 80 * cell);
+        nav.begin(None);
+        assert!(nav.set_shape(&shape(&nav, 100, 3)));
+        nav
+    }
+
+    #[test]
+    fn search_matches_off_screen_are_centered() {
+        for cell in [1, 1000] {
+            let mut nav = tall(cell);
+            let base = |nav: &TableNav| nav.base.y / cell;
+            nav.show_search_match(Some(Point::new(50, 1)));
+            assert_eq!((nav.cursor, base(&nav)), (Point::new(50, 1), 45));
+            // Visible: no scrolling.
+            nav.show_search_match(Some(Point::new(54, 2)));
+            assert_eq!((nav.cursor, base(&nav)), (Point::new(54, 2), 45));
+            // Not past the end of the table.
+            nav.show_search_match(Some(Point::new(99, 1)));
+            assert_eq!(base(&nav), 89);
+            nav.show_search_match(Some(Point::new(1, 1)));
+            assert_eq!(base(&nav), 0);
+            // A column header match doesn't move the cursor vertically, a
+            // row header match not horizontally.
+            nav.show_search_match(Some(Point::new(-1, 2)));
+            assert_eq!((nav.cursor, base(&nav)), (Point::new(1, 2), 0));
+            nav.show_search_match(Some(Point::new(70, -1)));
+            assert_eq!((nav.cursor, base(&nav)), (Point::new(70, 2), 65));
+            assert_eq!(nav.search_match, Some(Point::new(70, -1)));
+            nav.show_search_match(None);
+            assert_eq!(nav.search_match, None);
         }
     }
 

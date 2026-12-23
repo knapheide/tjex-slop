@@ -83,6 +83,11 @@ pub enum Request {
     ScrollRight {
         widest: i32,
     },
+    /// The outcome of `Effect::Search`.
+    SearchFound {
+        id: u64,
+        found: Option<Point>,
+    },
 }
 
 /// Units per row and character for [`Viewport`] (see [`TableNav::cell`]):
@@ -112,6 +117,8 @@ struct Shown {
     shows_raw_view: bool,
     /// Whether there is an output to copy or save.
     has_output: bool,
+    /// The search prompt for the status line, while searching.
+    search: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -131,6 +138,8 @@ struct ShownTable {
     pending: bool,
     highlight_cross: bool,
     view: TableView,
+    /// The cell or header of the current search match (`-1` for a header).
+    search_match: Option<Point>,
 }
 
 #[derive(Serialize)]
@@ -139,6 +148,8 @@ struct ShownRawView {
     offset: Point,
     /// First and last visible line (counted from 1) and the number of lines.
     position: (i32, i32, i32),
+    /// The current search match: (line, character) and length.
+    search_match: Option<(Point, usize)>,
 }
 
 pub struct Page {
@@ -186,15 +197,28 @@ impl Page {
             }
             Request::PromptSet { text } => session.set_prompt(&text, &mut effects),
             Request::PromptCursor { cursor } => session.prompt.set_cursor(cursor),
-            Request::Focus { panel } => session.set_active(panel),
-            Request::Pointer => session.reset_recenter(),
-            Request::Select { row, col } => session.table.select(row, col),
-            Request::SelectLine { line } => session.raw_view.select(line),
+            Request::Focus { panel } => {
+                session.stop_search();
+                session.set_active(panel);
+            }
+            Request::Pointer => {
+                session.stop_search();
+                session.reset_recenter();
+            }
+            Request::Select { row, col } => {
+                session.stop_search();
+                session.table.select(row, col);
+            }
+            Request::SelectLine { line } => {
+                session.stop_search();
+                session.raw_view.select(line);
+            }
             Request::ScrollRaw { by } => session.raw_view.scroll_by(by),
             Request::Finished { finished } => session.finished(finished, &mut effects),
             Request::Shape { shape } => session.table_shape(&shape, &mut effects),
             Request::Rewritten { rewritten } => session.rewritten(rewritten, &mut effects),
             Request::ScrollRight { widest } => session.raw_view.scroll_right(widest),
+            Request::SearchFound { id, found } => session.search_found(id, found, &mut effects),
         }
         self.shown(handled, effects)
     }
@@ -216,14 +240,17 @@ impl Page {
                 pending: s.table.awaits_shape(),
                 highlight_cross: s.table.highlight_cross,
                 view: s.table.view(),
+                search_match: s.table.search_match,
             },
             raw: ShownRawView {
                 cursor: s.raw_view.cursor,
                 offset: s.raw_view.offset,
                 position: s.raw_view.position(),
+                search_match: s.raw_view.search_match,
             },
             shows_raw_view: s.shows_raw_view(),
             has_output: s.has_output(),
+            search: s.search_prompt(),
         })
     }
 }
@@ -352,10 +379,44 @@ mod tests {
         let names: Vec<&str> = (h.as_array().unwrap().iter())
             .map(|p| p["panel"].as_str().unwrap())
             .collect();
-        assert_eq!(names, ["global", "prompt", "table", "raw_view"]);
+        assert_eq!(names, ["global", "prompt", "table", "raw_view", "search"]);
         let kill = (h[1]["functions"].as_array().unwrap().iter())
             .find(|f| f["name"] == "kill_line")
             .unwrap();
         assert_eq!(kill["keys"], json!(["C-k"]));
+    }
+
+    #[test]
+    fn search_steps_go_to_the_worker() {
+        let mut p = page("table");
+        let finished = json!({
+            "filter": "", "message": "", "lines": 10,
+            "table": { "view": p.session.table.view(), "rows": 5, "widths": [1, 5, 5] },
+        });
+        ok(&mut p, json!({ "op": "finished", "finished": finished }));
+        key(&mut p, "\x13"); // C-s
+        let shown = key(&mut p, "x");
+        let effect = &shown["effects"][0];
+        assert_eq!(effect["type"], "search");
+        assert_eq!(
+            (&effect["panel"], &effect["query"]),
+            (&json!("table"), &json!("x"))
+        );
+        assert_eq!(effect["from"], json!({ "y": 0, "x": 0 }));
+        // Typed while the worker searches: handled after its answer.
+        assert_eq!(key(&mut p, "y")["effects"], json!([]));
+        let id = effect["id"].clone();
+        let found = json!({ "op": "search_found", "id": id, "found": { "y": 3, "x": 1 } });
+        let shown = ok(&mut p, found);
+        assert_eq!(shown["table"]["cursor"], json!({ "y": 3, "x": 1 }));
+        assert_eq!(shown["table"]["search_match"], json!({ "y": 3, "x": 1 }));
+        assert_eq!(shown["effects"][0]["query"], "xy");
+        assert_eq!(shown["search"], "I-search: x");
+        // Clicking ends the search.
+        let shown = ok(&mut p, json!({ "op": "select", "row": 1, "col": 0 }));
+        assert_eq!(
+            (&shown["search"], &shown["table"]["search_match"]),
+            (&Value::Null, &Value::Null)
+        );
     }
 }

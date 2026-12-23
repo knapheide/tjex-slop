@@ -8,7 +8,7 @@
 //! right away (as in the terminal, [`crate::app::Tjex`]) or later (as in the
 //! browser version in `web/`, where a Web Worker has the data).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ops::DerefMut;
 
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use crate::bindings::{FunctionInfo, KeyBindings};
 use crate::point::Point;
 use crate::raw_view::{RawViewAction, RawViewNav, RawViewState, raw_view_bindings};
+use crate::search::{Find, ISearch, SearchAction, search_bindings};
 use crate::table_actions::{Rewritten, rewrites_prompt};
 use crate::table_nav::{NavResult, TableNav, TableShape, TableState, TableView};
 use crate::table_panel::{TableAction, table_bindings};
@@ -138,6 +139,33 @@ pub enum Effect {
     },
     /// Copy the content of the raw view.
     CopyRawView,
+    /// Carry out a search step in the table (as shown in `view`) or the raw
+    /// view, with [`crate::json_table::Table::search`] or
+    /// [`crate::raw_view::RawDoc::search`], and call [`Session::search_found`].
+    Search {
+        id: u64,
+        panel: Panel,
+        #[serde(flatten)]
+        find: Find,
+        view: TableView,
+    },
+}
+
+/// Where the cursor was when a search started, to go back there if it is
+/// cancelled.
+#[derive(Clone, Copy, Debug)]
+enum SearchOrigin {
+    Table(TableState),
+    RawView(RawViewState),
+}
+
+/// A running search in the table or the raw view.
+struct ActiveSearch {
+    isearch: ISearch,
+    panel: Panel,
+    origin: SearchOrigin,
+    /// The step that the frontend is carrying out.
+    pending: Option<Find>,
 }
 
 /// Outcome of running a filter.
@@ -185,6 +213,14 @@ pub struct Session<T, R> {
     prompt_bindings: KeyBindings<PromptAction>,
     table_bindings: KeyBindings<TableAction>,
     raw_view_bindings: KeyBindings<RawViewAction>,
+    search_bindings: KeyBindings<SearchAction>,
+    search: Option<ActiveSearch>,
+    /// The search string of the last search, for searching again.
+    last_search: String,
+    /// Identifies the latest [`Effect::Search`].
+    search_id: u64,
+    /// Keys pressed while a search step is pending, with their text.
+    search_queue: VecDeque<(String, Option<String>)>,
 }
 
 type Effects = Vec<Effect>;
@@ -213,6 +249,11 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
             prompt_bindings: prompt_bindings(),
             table_bindings: table_bindings(),
             raw_view_bindings: raw_view_bindings(),
+            search_bindings: search_bindings(),
+            search: None,
+            last_search: String::new(),
+            search_id: 0,
+            search_queue: VecDeque::new(),
         };
         session.set_active(Panel::Table);
         session
@@ -225,6 +266,7 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
             "prompt" => self.prompt_bindings.bind(key, function),
             "table" => self.table_bindings.bind(key, function),
             "raw_view" => self.raw_view_bindings.bind(key, function),
+            "search" => self.search_bindings.bind(key, function),
             _ => Err(format!("Unknown panel {panel:?}")),
         }
     }
@@ -237,6 +279,11 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
             Panel::RawView => self.raw_view_bindings.info(),
         };
         (panel, self.bindings.info())
+    }
+
+    /// The functions while searching.
+    pub fn search_functions(&self) -> Vec<FunctionInfo> {
+        self.search_bindings.info()
     }
 
     /// The function that `key` is bound to globally.
@@ -321,6 +368,12 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
             lines,
         } = finished;
         let current = self.command.as_ref() == Some(&filter);
+        if table.is_some() || lines.is_some() {
+            // The match is in the previous output; what was typed meanwhile
+            // was meant for the search.
+            self.search_queue.clear();
+            self.end_search(false);
+        }
         if current {
             self.running = false;
             self.has_table = table.is_some();
@@ -460,6 +513,14 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
                     self.table.set_shape(&empty);
                 }
             }
+            NavResult::Unhandled
+                if matches!(
+                    action,
+                    TableAction::SearchForward | TableAction::SearchBackward
+                ) =>
+            {
+                self.start_search(action == TableAction::SearchForward);
+            }
             NavResult::Unhandled => effects.push(match action {
                 TableAction::CopyContent => Effect::CopyOutput,
                 TableAction::CopyCellContent => Effect::CopyCell {
@@ -478,6 +539,9 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
     fn do_raw_view(&mut self, action: RawViewAction, effects: &mut Effects) {
         if self.raw_view.do_action(action) {
             return;
+        }
+        if let RawViewAction::SearchForward | RawViewAction::SearchBackward = action {
+            return self.start_search(action == RawViewAction::SearchForward);
         }
         effects.push(match action {
             RawViewAction::Right => Effect::ScrollRight,
@@ -516,6 +580,18 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
     ///
     /// Returns `false` if the key does nothing.
     pub fn key(&mut self, key: &str, text: Option<&str>, effects: &mut Effects) -> bool {
+        if let Some(search) = &self.search {
+            if search.pending.is_some() {
+                // Handled once the frontend has carried out the step.
+                (self.search_queue).push_back((key.to_string(), text.map(str::to_string)));
+                return true;
+            }
+            // Search jumps move the cursor: start the recenter cycles over.
+            self.reset_recenter();
+            if self.search_key(key, effects) {
+                return true;
+            }
+        }
         if !self.is_recenter_key(key) {
             self.reset_recenter();
         }
@@ -569,6 +645,7 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
     /// one of its keys had been pressed there. The panel becomes active;
     /// nothing happens if it has nothing to show.
     pub fn call(&mut self, panel: &str, name: &str, effects: &mut Effects) {
+        self.stop_search();
         let recenter = name.starts_with("recenter");
         if !recenter {
             self.reset_recenter();
@@ -600,6 +677,150 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
             _ => {}
         }
         self.update(false, effects);
+    }
+}
+
+/// Searching (see [`crate::search`]): the session keeps the steps, the
+/// frontend finds the matches in the data.
+impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T, R> {
+    /// The search prompt for the status line, while searching.
+    pub fn search_prompt(&self) -> Option<String> {
+        self.search.as_ref().map(|s| s.isearch.prompt())
+    }
+
+    fn start_search(&mut self, forward: bool) {
+        let (origin, from) = match self.active {
+            Panel::RawView => (
+                SearchOrigin::RawView(self.raw_view.state()),
+                self.raw_view.search_origin(forward),
+            ),
+            _ => (SearchOrigin::Table(self.table.state()), self.table.cursor),
+        };
+        self.search = Some(ActiveSearch {
+            isearch: ISearch::new(from, forward),
+            panel: self.active,
+            origin,
+            pending: None,
+        });
+    }
+
+    /// End the search, if any, leaving the cursor where it is.
+    pub fn stop_search(&mut self) {
+        self.end_search(false);
+    }
+
+    /// End the search, if any. With `restore`, go back to where it started.
+    fn end_search(&mut self, restore: bool) {
+        let Some(search) = self.search.take() else {
+            return;
+        };
+        // An answer to a pending step is outdated now.
+        self.search_id += 1;
+        if !search.isearch.query().is_empty() {
+            self.last_search = search.isearch.query().to_string();
+        }
+        self.table.show_search_match(None);
+        self.raw_view.show_search_match(None);
+        if restore {
+            match search.origin {
+                SearchOrigin::Table(state) => self.table.restore(state),
+                SearchOrigin::RawView(state) => self.raw_view.restore(state),
+            }
+        }
+    }
+
+    /// Ask the frontend to carry out a search step.
+    fn find(&mut self, find: Find, effects: &mut Effects) {
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        self.search_id += 1;
+        search.pending = Some(find.clone());
+        effects.push(Effect::Search {
+            id: self.search_id,
+            panel: search.panel,
+            find,
+            view: self.table.view(),
+        });
+    }
+
+    /// Move the cursor to the current match, and highlight it.
+    fn show_search_match(&mut self) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let current = search.isearch.current();
+        match search.panel {
+            Panel::RawView => self.raw_view.show_search_match(current),
+            _ => self.table.show_search_match(current.map(|(p, _)| p)),
+        }
+    }
+
+    /// Handle a key press while searching. Returns `false` if the key ends
+    /// the search and is to be handled as usual.
+    fn search_key(&mut self, key: &str, effects: &mut Effects) -> bool {
+        if key == "KEY_RESIZE" {
+            return false;
+        }
+        let action = self.search_bindings.get(key);
+        let Some(search) = &mut self.search else {
+            return false;
+        };
+        let isearch = &mut search.isearch;
+        match action {
+            Some(SearchAction::Next | SearchAction::Prev) => {
+                let forward = action == Some(SearchAction::Next);
+                if let Some(find) = isearch.repeat(forward, &self.last_search) {
+                    self.find(find, effects);
+                }
+            }
+            Some(SearchAction::DeleteChar) => {
+                isearch.delete_char();
+                self.show_search_match();
+            }
+            Some(SearchAction::Accept) => self.end_search(false),
+            Some(SearchAction::Cancel) => {
+                if isearch.remove_failing() {
+                    self.show_search_match();
+                } else {
+                    self.end_search(true);
+                }
+            }
+            None => match inserted_char(key) {
+                Some(c) => {
+                    let find = isearch.type_char(c);
+                    self.find(find, effects);
+                }
+                None => {
+                    // Any other key ends the search and does what it usually does.
+                    self.end_search(false);
+                    return false;
+                }
+            },
+        }
+        true
+    }
+
+    /// Take over the outcome of the search step `id`: the match at `at`, if
+    /// any. Then handle the keys that were pressed in the meantime.
+    pub fn search_found(&mut self, id: u64, at: Option<Point>, effects: &mut Effects) {
+        if id != self.search_id {
+            return;
+        }
+        let Some(search) = &mut self.search else {
+            return;
+        };
+        let Some(find) = search.pending.take() else {
+            return;
+        };
+        search.isearch.found(find, at);
+        self.show_search_match();
+        while !self.search.as_ref().is_some_and(|s| s.pending.is_some()) {
+            let Some((key, text)) = self.search_queue.pop_front() else {
+                break;
+            };
+            self.key(&key, text.as_deref(), effects);
+        }
     }
 }
 
@@ -796,6 +1017,88 @@ mod tests {
             [Effect::CopyText {
                 text: "[".to_string()
             }]
+        );
+    }
+
+    /// The raw view of `finish`: 20 lines, `[`, 18 strings and `]`.
+    fn doc() -> crate::raw_view::RawDoc {
+        let strings: Vec<String> = (0..18).map(|i| format!("\"s{i}\"")).collect();
+        let value = serde_json::from_str(&format!("[{}]", strings.join(","))).unwrap();
+        crate::raw_view::RawDoc::new(value)
+    }
+
+    /// Carry out the search steps among `effects`, as a frontend does.
+    fn answer(s: &mut TestSession, effects: Effects) -> Effects {
+        let doc = doc();
+        let mut more = Vec::new();
+        for effect in effects {
+            if let Effect::Search { id, find, .. } = effect {
+                let matcher = crate::search::Matcher::new(&find.query);
+                let at = doc.search(&matcher, find.from, find.forward);
+                s.search_found(id, at, &mut more);
+            }
+        }
+        more
+    }
+
+    fn raw_view_session() -> TestSession {
+        let mut s = session();
+        finish(&mut s, "");
+        keys(&mut s, &["\t"]);
+        assert_eq!(s.active(), Panel::RawView);
+        s
+    }
+
+    #[test]
+    fn search_steps_wait_for_their_answers() {
+        let mut s = raw_view_session();
+        // The browser answers later: keys pressed meanwhile wait.
+        let effects = keys(&mut s, &["C-s", "1", "5"]);
+        assert_eq!(effects.len(), 1);
+        let effects = answer(&mut s, effects);
+        assert_eq!(s.raw_view.cursor, 2, "s1 is on line 2");
+        assert_eq!(effects.len(), 1, "then the queued 5");
+        assert!(answer(&mut s, effects).is_empty());
+        assert_eq!(s.raw_view.cursor, 16);
+        assert_eq!(s.search_prompt().unwrap(), "I-search: 15");
+        assert_eq!(s.raw_view.search_match, Some((Point::new(16, 4), 2)));
+        // Enter ends the search with the cursor at the match.
+        keys(&mut s, &["\n"]);
+        assert_eq!(s.search_prompt(), None);
+        assert_eq!((s.raw_view.cursor, s.raw_view.search_match), (16, None));
+        // C-s C-s searches for the same again, from the cursor.
+        let effects = keys(&mut s, &["KEY_UP", "C-s", "C-s"]);
+        answer(&mut s, effects);
+        assert_eq!(s.raw_view.cursor, 16);
+    }
+
+    #[test]
+    fn cancelling_a_search_goes_back() {
+        let mut s = raw_view_session();
+        let effects = keys(&mut s, &["KEY_DOWN", "C-s", "9"]);
+        answer(&mut s, effects);
+        assert_eq!(s.raw_view.cursor, 10);
+        keys(&mut s, &["C-g"]);
+        assert_eq!((s.raw_view.cursor, s.search_prompt()), (1, None));
+        // Other keys end the search and do what they usually do.
+        let effects = keys(&mut s, &["C-s", "9"]);
+        answer(&mut s, effects);
+        keys(&mut s, &["KEY_DOWN"]);
+        assert_eq!((s.raw_view.cursor, s.search_prompt()), (11, None));
+    }
+
+    #[test]
+    fn new_output_ends_a_search() {
+        let mut s = raw_view_session();
+        let effects = keys(&mut s, &["C-s", "9", "a"]);
+        finish(&mut s, "");
+        assert_eq!(s.search_prompt(), None);
+        // The outdated answer and the keys typed for the search are dropped.
+        assert!(answer(&mut s, effects).is_empty());
+        assert_eq!((s.raw_view.cursor, s.raw_view.search_match), (0, None));
+        assert!(
+            !s.table.highlight_cross,
+            "`a`, `h` etc. didn't go to the table"
         );
     }
 

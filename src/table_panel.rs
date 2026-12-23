@@ -9,6 +9,7 @@ use crate::error::Result;
 use crate::json_table::{Table, TableKey};
 use crate::point::Point;
 use crate::screen::{A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Color, Region, Screen};
+use crate::search::DEFAULT_SEARCH_BACKGROUND;
 pub use crate::table_nav::TableState;
 use crate::table_nav::{NavResult, TableNav};
 
@@ -54,6 +55,8 @@ pub enum TableAction {
     HighlightCross,
     Recenter,
     RecenterHorizontal,
+    SearchForward,
+    SearchBackward,
 }
 
 pub fn table_bindings() -> KeyBindings<TableAction> {
@@ -233,6 +236,21 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
         ),
         HighlightCross,
     );
+    b.add(
+        &["C-s", "/"],
+        "search_forward",
+        Some(
+            "Search forward for plain text in the cells and headers, as you type.\n\
+             Upper and lower case match each other unless the text contains an uppercase letter.\n",
+        ),
+        SearchForward,
+    );
+    b.add(
+        &["C-r"],
+        "search_backward",
+        Some("Search backward for plain text in the cells and headers, as you type."),
+        SearchBackward,
+    );
     b
 }
 
@@ -240,6 +258,8 @@ pub fn table_bindings() -> KeyBindings<TableAction> {
 pub struct TablePanel {
     nav: TableNav,
     pub highlight_background: Color,
+    /// Background of the current search match.
+    pub search_background: Color,
     pub table: Table,
     region: Region,
 }
@@ -262,6 +282,7 @@ impl TablePanel {
         TablePanel {
             nav: TableNav::new(default_max_cell_width),
             highlight_background: Color::Ansi(236),
+            search_background: DEFAULT_SEARCH_BACKGROUND,
             table: Table::default(),
             region: Region::default(),
         }
@@ -397,6 +418,37 @@ impl TablePanel {
                 table.col_formatters[x + 1].final_width(max_width),
                 A_REVERSE,
             );
+        }
+
+        if let Some(p) = self.search_match {
+            self.draw_search_match(screen, p);
+        }
+    }
+
+    /// Highlight the cell or header of the current search match.
+    fn draw_search_match(&self, screen: &mut Screen, p: Point) {
+        let max_width = self.max_cell_width();
+        let formatters = &self.table.col_formatters;
+        let color = self.search_background;
+        if p.x < 0 {
+            let Some(formatter) = formatters.first() else {
+                return;
+            };
+            let width = formatter.final_width(max_width);
+            (self.row_header_region()).highlight(screen, Point::new(p.y, 0), width, color);
+        } else {
+            let x = p.x as usize;
+            let (Some(&offset), Some(formatter)) = (self.offsets.get(x), formatters.get(x + 1))
+            else {
+                return;
+            };
+            let width = formatter.final_width(max_width);
+            let region = if p.y < 0 {
+                self.col_header_region()
+            } else {
+                self.content_region()
+            };
+            region.highlight(screen, Point::new(p.y.max(0), offset), width, color);
         }
     }
 

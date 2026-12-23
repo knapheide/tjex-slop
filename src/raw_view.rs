@@ -17,8 +17,10 @@ use crate::json::{dumps, dumps_str};
 use crate::json_table::TableKey;
 use crate::point::Point;
 use crate::screen::{
-    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Region, Screen, color_pair,
+    A_BOLD, A_DIM, A_NORMAL, A_REVERSE, Attr, COLOR_BLUE, COLOR_GREEN, Color, Region, Screen,
+    color_pair,
 };
+use crate::search::{DEFAULT_SEARCH_BACKGROUND, Matcher};
 
 const INDENT: usize = 2;
 const TAB_WIDTH: usize = 8;
@@ -328,6 +330,51 @@ impl RawDoc {
         }
     }
 
+    /// The first match at `from` or after it (at `from` or before it, if not
+    /// `forward`), without wrapping around. Positions are (line, character)
+    /// of the text as shown (see [`crate::search::Find`]). Lines are
+    /// generated in chunks, so that a search doesn't format the whole
+    /// document at once.
+    pub fn search(&self, matcher: &Matcher, from: Point, forward: bool) -> Option<Point> {
+        const CHUNK: usize = 256;
+        let text = |line: &Line| -> String { line.iter().map(|(s, _)| s.as_str()).collect() };
+        let len = self.len() as i64;
+        let (mut y, x) = (from.y as i64, from.x as i64);
+        if forward {
+            let mut start = if y < 0 { 0 } else { x.max(0) as usize };
+            y = y.max(0);
+            while y < len {
+                for (i, line) in self.lines(y as usize, CHUNK).iter().enumerate() {
+                    if let Some(x) = matcher.find(&text(line), start) {
+                        return Some(Point::new((y + i as i64) as i32, x as i32));
+                    }
+                    start = 0;
+                }
+                y += CHUNK as i64;
+            }
+        } else {
+            let mut to = if y >= len { usize::MAX } else { x as usize };
+            if y >= len {
+                y = len - 1;
+            } else if x < 0 {
+                y -= 1;
+                to = usize::MAX;
+            }
+            while y >= 0 {
+                let first = (y + 1 - CHUNK as i64).max(0);
+                let lines = self.lines(first as usize, (y + 1 - first) as usize);
+                for (i, line) in lines.iter().enumerate().rev() {
+                    if let Some(x) = matcher.rfind(&text(line), to) {
+                        return Some(Point::new((first + i as i64) as i32, x as i32));
+                    }
+                    to = usize::MAX;
+                }
+                y = first - 1;
+            }
+        }
+        None
+    }
+
     fn line_start(context: Context) -> LineBuilder {
         let mut b = LineBuilder::new(context.sanitize);
         b.push(&" ".repeat(context.depth * INDENT), A_NORMAL);
@@ -449,6 +496,8 @@ pub enum RawViewAction {
     Enter,
     CopyContent,
     Recenter,
+    SearchForward,
+    SearchBackward,
 }
 
 pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
@@ -497,6 +546,21 @@ pub fn raw_view_bindings() -> KeyBindings<RawViewAction> {
         ),
         CopyContent,
     );
+    b.add(
+        &["C-s", "/"],
+        "search_forward",
+        Some(
+            "Search forward for plain text, as you type.\n\
+             Upper and lower case match each other unless the text contains an uppercase letter.\n",
+        ),
+        SearchForward,
+    );
+    b.add(
+        &["C-r"],
+        "search_backward",
+        Some("Search backward for plain text, as you type."),
+        SearchBackward,
+    );
     b
 }
 
@@ -523,6 +587,8 @@ pub struct RawViewNav {
     pub active: bool,
     /// Position of the next `recenter` in its center / top / bottom cycle.
     recenter_step: u8,
+    /// The current search match: (line, character) and length.
+    pub search_match: Option<(Point, usize)>,
 }
 
 impl RawViewNav {
@@ -567,6 +633,43 @@ impl RawViewNav {
         let max_y = (self.len - self.size.y).max(0);
         self.offset.y = self.offset.y.clamp(0, max_y);
         self.offset.x = self.offset.x.max(0);
+    }
+
+    /// Go back to an earlier scroll offset and cursor in the same document.
+    pub fn restore(&mut self, state: RawViewState) {
+        self.offset = state.offset;
+        self.cursor = state.cursor;
+        self.clamp();
+    }
+
+    /// Where a search starts: at the start of the cursor line, or at its end
+    /// for a backward search.
+    pub fn search_origin(&self, forward: bool) -> Point {
+        Point::new(self.cursor, if forward { 0 } else { i32::MAX })
+    }
+
+    /// Show a search match of the given length (or none): move the cursor to
+    /// its line, center the line if it is off screen, and scroll horizontally
+    /// only as far as necessary.
+    pub fn show_search_match(&mut self, m: Option<(Point, usize)>) {
+        self.search_match = m;
+        let Some((p, len)) = m else {
+            return;
+        };
+        self.cursor = p.y;
+        let height = self.size.y.max(1);
+        if p.y < self.offset.y || p.y >= self.offset.y + height {
+            self.offset.y = p.y - height / 2;
+        }
+        let width = self.size.x.max(1);
+        let end = p.x + len as i32;
+        if end > self.offset.x + width {
+            self.offset.x = end - width;
+        }
+        if p.x < self.offset.x {
+            self.offset.x = p.x;
+        }
+        self.clamp();
     }
 
     /// Select a line.
@@ -645,7 +748,7 @@ impl RawViewNav {
                 self.cursor -= page;
             }
             FirstCol => self.offset.x = 0,
-            Right | Enter | CopyContent => return false,
+            Right | Enter | CopyContent | SearchForward | SearchBackward => return false,
         }
         self.clamp();
         true
@@ -658,6 +761,8 @@ pub struct RawViewPanel {
     nav: RawViewNav,
     pub doc: Option<Arc<RawDoc>>,
     region: Region,
+    /// Background of the current search match, if not the default.
+    pub search_background: Option<Color>,
 }
 
 impl Deref for RawViewPanel {
@@ -723,6 +828,11 @@ impl RawViewPanel {
             let indent = text.chars().take_while(|&c| c == ' ').count() as i32;
             let width = (line_width(line) - indent).max(1);
             region.chgat(screen, Point::new(y, indent), width, A_REVERSE);
+        }
+        if let Some((p, len)) = self.search_match {
+            let color = self.search_background.unwrap_or(DEFAULT_SEARCH_BACKGROUND);
+            let pos = Point::new(p.y - self.offset.y, p.x);
+            region.highlight(screen, pos, len as i32, color);
         }
     }
 }
@@ -849,6 +959,61 @@ mod tests {
             p.do_action(RawViewAction::Recenter);
             assert_eq!((p.cursor, p.offset.y), (30, offset));
         }
+    }
+
+    #[test]
+    fn search_centers_match_lines_off_screen() {
+        let mut nav = RawViewNav::default();
+        nav.set_size(Point::new(10, 20));
+        nav.begin(102, RawViewState::default());
+        nav.show_search_match(Some((Point::new(50, 2), 2)));
+        assert_eq!((nav.cursor, nav.offset.y), (50, 45));
+        // Visible: no scrolling.
+        nav.show_search_match(Some((Point::new(53, 2), 2)));
+        assert_eq!((nav.cursor, nav.offset.y), (53, 45));
+        // Not past the end.
+        nav.show_search_match(Some((Point::new(101, 0), 1)));
+        assert_eq!((nav.cursor, nav.offset.y), (101, 92));
+        // Horizontally, scroll only as far as necessary.
+        nav.show_search_match(Some((Point::new(101, 100), 6)));
+        assert_eq!(nav.offset.x, 86);
+        nav.show_search_match(Some((Point::new(101, 95), 6)));
+        assert_eq!(nav.offset.x, 86);
+        nav.show_search_match(Some((Point::new(101, 2), 6)));
+        assert_eq!(nav.offset.x, 2);
+        // The start of a match wider than the screen stays visible.
+        nav.show_search_match(Some((Point::new(101, 100), 50)));
+        assert_eq!(nav.offset.x, 100);
+    }
+
+    #[test]
+    fn search_in_the_document() {
+        let d = doc(r#"{"ab": ["xab", "AB"]}"#);
+        // {
+        //   "ab": [
+        //     "xab",
+        //     "AB"
+        //   ]
+        // }
+        let m = Matcher::new("ab");
+        assert_eq!(
+            d.search(&m, Point::new(-1, -1), true),
+            Some(Point::new(1, 3))
+        );
+        assert_eq!(d.search(&m, Point::new(1, 4), true), Some(Point::new(2, 6)));
+        assert_eq!(d.search(&m, Point::new(2, 7), true), Some(Point::new(3, 5)));
+        assert_eq!(d.search(&m, Point::new(3, 6), true), None);
+        let last = Point::new(i32::MAX, i32::MAX);
+        assert_eq!(d.search(&m, last, false), Some(Point::new(3, 5)));
+        assert_eq!(
+            d.search(&m, Point::new(3, -1), false),
+            Some(Point::new(2, 6))
+        );
+        assert_eq!(
+            d.search(&Matcher::new("AB"), last, false),
+            Some(Point::new(3, 5))
+        );
+        assert_eq!(d.search(&Matcher::new("aB"), last, false), None);
     }
 
     #[test]

@@ -47,6 +47,7 @@ As in the terminal, `⏎` in the prompt re-runs the filter, `Tab` swaps the tabl
 The mouse works too: click a cell to select it, double-click to enter it, and click in the prompt to move its cursor.
 The browser's back and forward (and the mouse buttons for them) undo and redo, like `C-_` and `M-_`; back leaves the page only when there is nothing left to undo.
 Clicking a function in the sidebar's hotkey list runs it, as if its key had been pressed.
+`C-s` (or `/`) and `C-r` search the table or the raw view as you type, like the terminal's incremental search; the worker finds the matches.
 
 Differences to the terminal version:
 
@@ -69,7 +70,7 @@ Differences to the terminal version:
   The page tells it what happened (`key`, `call`, `select`, `finished`, …) together with the sizes and scroll position on screen; the response says what to show and lists the `Effect`s to carry out, which `EFFECTS` in `index.html` does, mostly with a request to the worker.
   It answers each key press at once and is never restarted, so the prompt and its history survive cancelled filters.
   A hidden textarea keeps the focus, so pasting, dead keys and input methods still work.
-* `src/data.rs` is the data, in the Web Worker (`load`, `run`, `layout`, `rows`, `rewrite`, `cell`, `output`, `raw_lines`, `raw_text`, `raw_enter`).
+* `src/data.rs` is the data, in the Web Worker (`load`, `run`, `layout`, `rows`, `rewrite`, `cell`, `output`, `raw_lines`, `raw_text`, `raw_enter`, `search`).
 * `run` executes the filter with jaq (with tjex's builtins module `jq/tjex.jq` prepended, like the terminal's `Prelude::Inline`, see `src/jaq.rs`) and builds the table with tjex's `json_to_table` and the raw view with its `RawDoc`.
 * `rows` renders table cells with tjex's own `JsonCellFormatter` into a one-line `Screen` and returns the characters with their styles, so number alignment, hex display, scientific notation and truncation are exactly the terminal version's.
   Rows are fetched in chunks as you scroll; the grid is virtualized in both directions, so large tables stay fast.

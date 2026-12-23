@@ -12,7 +12,8 @@ use crate::json::{copy_text, dumps};
 use crate::log;
 use crate::point::Point;
 use crate::raw_view::{RawViewPanel, raw_view_bindings};
-use crate::screen::{A_DIM, Region, Screen};
+use crate::screen::{A_DIM, A_NORMAL, Region, Screen};
+use crate::search::{Matcher, search_bindings};
 use crate::session::{Effect, Finished, GlobalAction, Panel, Session, global_bindings};
 use crate::table_actions::rewrite;
 use crate::table_panel::{TablePanel, table_bindings};
@@ -35,13 +36,14 @@ pub fn default_bindings_info() -> Vec<(&'static str, Vec<FunctionInfo>)> {
         ("prompt", prompt_bindings().info()),
         ("table", table_bindings().info()),
         ("raw_view", raw_view_bindings().info()),
+        ("search", search_bindings().info()),
         ("help", help_bindings().info()),
     ]
 }
 
 /// The hotkey tables as included in the README.
 pub fn hotkey_table() -> String {
-    let [global, prompt, table, raw_view, help]: [_; 5] = default_bindings_info()
+    let [global, prompt, table, raw_view, search, help]: [_; 6] = default_bindings_info()
         .into_iter()
         .map(|(_, info)| info)
         .collect::<Vec<_>>()
@@ -52,6 +54,7 @@ pub fn hotkey_table() -> String {
         ("In Prompt", prompt),
         ("In Table", table),
         ("In Raw View", raw_view),
+        ("While Searching", search),
         ("In Help", help),
     ])
 }
@@ -91,6 +94,9 @@ impl Tjex {
     pub fn new(config: Config, files: Vec<PathBuf>, command: &str, slurp: bool) -> Result<Self> {
         let mut table = TablePanel::new(config.max_cell_width);
         table.highlight_background = config.highlight_background;
+        table.search_background = config.search_background;
+        let mut raw_view = RawViewPanel::default();
+        raw_view.search_background = Some(config.search_background);
         let mut tjex = Tjex {
             jq: Jq::new(
                 files,
@@ -98,7 +104,7 @@ impl Tjex {
                 config.jq_command.clone(),
                 config.float_precision,
             ),
-            session: Session::new(command, table, RawViewPanel::default()),
+            session: Session::new(command, table, raw_view),
             config,
             argv: Vec::new(),
             screen: Screen::default(),
@@ -308,6 +314,19 @@ impl Tjex {
                     .run_plain(Some(&append_selector(command, &selector)))?;
                 self.copy(&copy_text(&value))?;
             }
+            Effect::Search {
+                id, panel, find, ..
+            } => {
+                let matcher = Matcher::new(&find.query);
+                let (from, forward) = (find.from, find.forward);
+                let found = match panel {
+                    Panel::Table => self.session.table.table.search(&matcher, from, forward),
+                    Panel::RawView => (self.session.raw_view.doc.as_ref())
+                        .and_then(|doc| doc.search(&matcher, from, forward)),
+                    Panel::Prompt => None,
+                };
+                self.session.search_found(id, found, &mut effects);
+            }
             Effect::CopyRawView => {
                 if let Some(doc) = &self.session.raw_view.doc {
                     let text = doc.text();
@@ -330,6 +349,11 @@ impl Tjex {
         };
         let (panel, global) = self.session.functions();
         let (panel, global) = available_bindings(panel, global, active == Panel::Prompt);
+        let mut sections = vec![(name, panel)];
+        if active != Panel::Prompt {
+            sections.push(("While Searching", self.session.search_functions()));
+        }
+        sections.push(("Global", global));
         let footer = self
             .help_bindings
             .info()
@@ -337,11 +361,7 @@ impl Tjex {
             .find(|f| f.name == "close")
             .and_then(|f| f.keys.first().map(|k| format!("{}: close", display_key(k))))
             .unwrap_or_default();
-        self.help = Some(HelpOverlay::new(
-            "Hotkeys",
-            &footer,
-            &[(name, panel), ("Global", global)],
-        ));
+        self.help = Some(HelpOverlay::new("Hotkeys", &footer, &sections));
         self.resize();
     }
 
@@ -394,17 +414,28 @@ impl Tjex {
         self.session.prompt.draw(screen);
         self.status.draw(screen);
         self.status_detail.draw(screen);
+        let size = self.screen_size;
+        // Width of the search prompt, which the position indicator must not cover.
+        let mut prompt_width = 0;
+        if let Some(prompt) = self.session.search_prompt() {
+            prompt_width = prompt.chars().count() as i32;
+            let width = size.x.max(0) as usize;
+            let text = format!("{prompt:<width$}");
+            let region = Region::new(Point::new(size.y - 1, 0), Point::new(1, size.x));
+            region.putstr(screen, Point::ZERO, &text, A_NORMAL);
+        }
         if raw_view {
             // Position indicator at the end of the status line.
             let (first, last, len) = self.session.raw_view.position();
             let text = format!(" {first}-{last}/{len}");
             let width = text.chars().count() as i32;
-            let size = self.screen_size;
-            let region = Region::new(
-                Point::new(size.y - 1, (size.x - width).max(0)),
-                Point::new(1, width),
-            );
-            region.putstr(screen, Point::ZERO, &text, A_DIM);
+            if prompt_width + width <= size.x {
+                let region = Region::new(
+                    Point::new(size.y - 1, (size.x - width).max(0)),
+                    Point::new(1, width),
+                );
+                region.putstr(screen, Point::ZERO, &text, A_DIM);
+            }
         }
         if let Some(help) = &self.help {
             help.draw(screen);

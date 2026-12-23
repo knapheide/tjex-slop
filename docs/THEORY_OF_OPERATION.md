@@ -38,6 +38,7 @@ This has three consequences that shape the whole design:
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
+| `search.rs` | Emacs-style incremental search (§8a): `ISearch`, the steps of one search, which asks the frontend to `Find` each match; `Matcher` (smart case); the search key bindings. |
 | `screen.rs` | A curses-like in-memory character buffer and clipped, scrollable `Region`s. |
 | `keys.rs` | Translating crossterm key events into curses-style key names, plus aliases like `C-g`. |
 | `bindings.rs` | Generic `KeyBindings<A>`: key name → named function → action enum. |
@@ -295,6 +296,32 @@ A redraw therefore costs at most a scan over the siblings on the path to the fir
 Changing the filter while it is open (e.g. `ESC`) shows the new output at that filter's remembered position and cursor.
 Scrolling right stops once the widest visible line fits; the horizontal offset is otherwise left alone so that scrolling past short lines doesn't reset it.
 
+## 8a. Search (`search.rs`, `session.rs`)
+
+`C-s` / `/` and `C-r` start an incremental search in the table or the raw view, like Emacs' isearch (`?` is left to the help overlay).
+The search runs in the `Session`, so both frontends have it, but the session has no data: each step is an `Effect::Search` with a `Find` (search string, start, direction), which the frontend carries out with `Table::search` (on the table as shown) or `RawDoc::search` and answers with `Session::search_found`.
+The terminal answers at once; the page answers from its worker, later.
+Keys pressed while a step is pending wait in `Session::search_queue` and are handled, in order, once the answer is there.
+Each step has an id, so an answer for a search that has ended since (new output ends it, as does a click on the page) is ignored, and the keys typed for it are dropped rather than handled as table keys.
+
+**Positions** are `Point`s numbered row by row, so that `x` out of range of row `y` continues in the next or previous row, `p ± (0, 1)` is the next or previous position, and `FIRST` / `LAST` come before and after all of them:
+in the table, cells as shown with `-1` for the headers (the column headers are row `-1`, the row headers column `-1`), so a transposed table is searched as it is shown;
+in the raw view, (line, character) of the sanitized text, generated in chunks of lines so that a search doesn't format the whole document at once.
+A table cell matches by its full, untruncated text (`JsonCellFormatter::search_text`): integers as shown (decimal or hex), other numbers as in JSON.
+
+**Steps.** `ISearch` keeps a stack of steps (search string, direction, match, failing, wrapped).
+Typing a character searches from the current match (so it stays if it still matches), `C-s` / `C-r` from the position after / before it, or, after a failing search in the same direction, from `FIRST` / `LAST` (wrapped).
+Backspace pops one step, which undoes a character or a jump; `C-g` first pops the failing steps and only then cancels, going back to where the search started.
+`C-s` with an empty search string searches for `last_search` again.
+Matching ignores case unless the search string has an uppercase letter.
+
+**Keys.** While a search runs, `Session::key` gives every key to it first: search bindings (`[bindings.search]`), then printable characters, which extend the search string.
+Any other key ends the search and is handled as usual, so e.g. `KEY_DOWN` moves on from the match right away.
+Keys during a search also start the recenter cycles (`C-l`) over, since a search jump moves the cursor.
+
+**Showing a match.** `TableNav::show_search_match` and `RawViewNav::show_search_match` move the cursor to the match (a header match only along its header) and center a row or line that is off screen, without scrolling past the end; horizontally they scroll only as far as necessary.
+The panels (and the page) draw the match with `search_background` and the search prompt over the status line; the terminal's raw view position indicator is left out while it would cover it.
+
 ## 9. The prompt editor (`text_panel.rs`, `history.rs`, `kill_ring.rs`)
 
 `TextEditPanel` is a single-line editor over a `Vec<char>` with emacs bindings and horizontal scrolling.
@@ -331,6 +358,7 @@ This keeps config files from the Python version valid.
 
 **Dispatch** (`Session::key`) is two-level:
 
+0. While a search is running, its bindings and typed characters come first (§8a).
 1. The active panel's bindings are consulted (prompt, table or raw view).
    In the prompt, an unbound printable character is inserted.
 2. Anything unhandled is checked against the global bindings (quit, toggle panel, undo/redo, reload, add to history, toggle raw view, help).
@@ -346,7 +374,7 @@ Errors while carrying out an effect (`TjexError`) and `Effect::Status` messages 
 **Bindings as data.** `KeyBindings<A>` stores named functions (name, description, action enum value) and a key → function map.
 The same data drives: runtime dispatch, rebinding from `[bindings.<panel>]` in the config (by function name), the generated example config, and the README hotkey tables (`hotkey_table`).
 
-**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command` (defaults to `jq`; a build can change that with `TJEX_DEFAULT_JQ_COMMAND`, and the nix flake sets `jaq`).
+**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command` (defaults to `jq`; a build can change that with `TJEX_DEFAULT_JQ_COMMAND`, and the nix flake sets `jaq`), `highlight_background`, `search_background`.
 
 ## 12. External side effects
 

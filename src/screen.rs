@@ -175,6 +175,15 @@ impl Screen {
             cell.attr.bg = Some(color);
         }
     }
+
+    /// Mark a search match: give it the background `color`, and turn off
+    /// reverse video so that the color shows on the cursor as well.
+    pub fn highlight(&mut self, pos: Point, width: i32, color: Color) {
+        for cell in self.span_mut(pos, width) {
+            cell.attr.bg = Some(color);
+            cell.attr.flags &= !FLAG_REVERSE;
+        }
+    }
 }
 
 /// A rectangular part of the screen.
@@ -252,6 +261,13 @@ impl Region {
     pub fn set_background(&self, screen: &mut Screen, pos: Point, width: i32, color: Color) {
         if let Some((p, w)) = self.clip_span(pos, width) {
             screen.set_background(p, w, color);
+        }
+    }
+
+    /// Like [`Screen::highlight`], clipped to the region.
+    pub fn highlight(&self, screen: &mut Screen, pos: Point, width: i32, color: Color) {
+        if let Some((p, w)) = self.clip_span(pos, width) {
+            screen.highlight(p, w, color);
         }
     }
 }

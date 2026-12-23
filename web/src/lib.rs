@@ -290,4 +290,49 @@ mod tests {
         assert_eq!(ok(json!({"op":"raw_text"}))["text"], "x\nyz");
         assert_eq!(ok(json!({"op":"output"}))["text"], r#""x\nyz""#);
     }
+
+    #[test]
+    fn search() {
+        ok(json!({"op":"load","files":[r#"[{"name":"alice","city":"Berlin"},{"name":"bob"}]"#]}));
+        ok(json!({"op":"run","filter":"","view":view()}));
+        let search = |panel: &str, query: &str, from: Value, forward: bool, view: Value| {
+            let request = json!({
+                "op": "search", "panel": panel, "query": query,
+                "from": from, "forward": forward, "view": view,
+            });
+            ok(request)["found"].clone()
+        };
+        let first = json!({ "y": -1, "x": -1 });
+        // Cells and headers of the table as shown, row by row.
+        assert_eq!(
+            search("table", "b", first.clone(), true, view()),
+            json!({ "y": 0, "x": 2 })
+        );
+        let from = json!({ "y": 0, "x": 3 });
+        assert_eq!(
+            search("table", "b", from, true, view()),
+            json!({ "y": 1, "x": 1 })
+        );
+        assert_eq!(
+            search("table", "city", first.clone(), true, view()),
+            json!({ "y": -1, "x": 2 })
+        );
+        let mut transposed = view();
+        transposed["transposed"] = json!(true);
+        assert_eq!(
+            search("table", "city", first.clone(), true, transposed),
+            json!({ "y": 2, "x": -1 })
+        );
+        assert_eq!(
+            search("table", "x", first.clone(), true, view()),
+            Value::Null
+        );
+        // The raw view's lines.
+        let last = json!({ "y": i32::MAX, "x": i32::MAX });
+        // Backwards, the last match on `    "name": "bob"`.
+        assert_eq!(
+            search("raw_view", "b", last, false, view()),
+            json!({ "y": 6, "x": 15 })
+        );
+    }
 }
