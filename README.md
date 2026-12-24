@@ -217,11 +217,7 @@ An example configuration is automatically created when tjex is run for the first
 
 ### Custom jq functions
 
-jq functions defined in `functions.jq`, next to the configuration file, can be used in the prompt:
-
-```jq
-def total(f): map(f) | add;
-```
+jq functions defined in `functions.jq`, next to the configuration file, can be used in the prompt.
 
 ### Key bindings
 
