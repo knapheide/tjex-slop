@@ -38,12 +38,13 @@ pub enum Prelude {
 }
 
 impl Prelude {
-    /// The text to put in front of a filter.
+    /// The text to put in front of a filter. Ends with a newline, so that jq's
+    /// error messages, which quote the offending line, only show the filter.
     pub fn header(&self) -> String {
         match self {
             Prelude::Include(dir) => {
                 let dir = dumps_str(&dir.to_string_lossy());
-                format!("include \"tjex\" {{search: {dir}}}; ")
+                format!("include \"tjex\" {{search: {dir}}};\n")
             }
             Prelude::Inline => MODULE.to_string(),
         }
@@ -58,7 +59,7 @@ fn include_functions(path: &Path) -> String {
     let module = path.file_stem().unwrap_or_default().to_string_lossy();
     let dir = path.parent().unwrap_or(Path::new("")).to_string_lossy();
     format!(
-        "include {} {{search: {}}}; ",
+        "include {} {{search: {}}};\n",
         dumps_str(&module),
         dumps_str(&dir)
     )
@@ -474,7 +475,7 @@ mod tests {
     fn prelude_header() {
         assert_eq!(
             Prelude::Include(PathBuf::from("/a \"b\"")).header(),
-            r#"include "tjex" {search: "/a \"b\""}; "#
+            "include \"tjex\" {search: \"/a \\\"b\\\"\"};\n"
         );
         assert!(Prelude::Inline.header().ends_with('\n'));
     }
@@ -483,7 +484,7 @@ mod tests {
     fn include_functions_directive() {
         assert_eq!(
             include_functions(Path::new("/a \"b\"/my.funcs.jq")),
-            r#"include "my.funcs" {search: "/a \"b\""}; "#
+            "include \"my.funcs\" {search: \"/a \\\"b\\\"\"};\n"
         );
     }
 

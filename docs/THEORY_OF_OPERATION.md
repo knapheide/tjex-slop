@@ -110,7 +110,8 @@ This is what makes the full application testable headlessly (§13).
 For a prompt `F`, tjex runs:
 
 ```
-<jq_command> [--slurp] 'include "tjex" {search: "<module dir>"}; <F or ".">'
+<jq_command> [--slurp] 'include "tjex" {search: "<module dir>"};
+<F or ".">'
 ```
 
 with all input files concatenated onto jq's **stdin** (a feeder thread copies them in sequence).
@@ -123,7 +124,7 @@ Feeding via stdin rather than file arguments is what keeps this behaviour consis
 It is embedded into the binary (`jq::MODULE`) and made available to every filter according to a `Prelude`:
 
 * `Prelude::Include(dir)`: at startup, `jq::setup_prelude` writes the module to `$XDG_DATA_HOME/tjex/tjex.jq` (default `~/.local/share/tjex/tjex.jq`), only if the file is missing or differs, replacing it atomically.
-  Filters then start with `include "tjex" {search: "<dir>"};`.
+  Filters then start with `include "tjex" {search: "<dir>"};`, on a line of its own: jq's error messages quote the offending line, which then is just the user's filter.
   The absolute search path in the directive, rather than `-L`, leaves jq's default module search path alone, so the user's own `import`s still work.
   Since `import` and `include` must come first in a jq program, a prompt that starts with one works too.
   Because the file always matches the running binary, users can symlink it into `~/.jq/` to use the builtins from plain jq (see README).
@@ -136,7 +137,7 @@ It is embedded into the binary (`jq::MODULE`) and made available to every filter
 ### User functions
 
 Users can define their own jq functions in `functions.jq` next to the config file, or in the file given by `functions_file` (which, unlike the default, must exist at startup).
-If the file exists, `Jq::args` puts `include "functions" {search: "<config dir>"};` in front of the prelude.
+If the file exists, `Jq::args` puts `include "functions" {search: "<config dir>"};` in front of the prelude, also on its own line.
 
 * It comes *before* the builtins because later definitions shadow earlier ones: a user function called `expand` must not break the expand hotkeys.
   This is also the only position that works with `Prelude::Inline`.
