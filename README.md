@@ -217,23 +217,10 @@ An example configuration is automatically created when tjex is run for the first
 
 ### Custom jq functions
 
-Define your own jq functions in `functions.jq`, in the same directory as the configuration file:
+jq functions defined in `functions.jq`, next to the configuration file, can be used in the prompt:
 
 ```jq
-# ~/.config/tjex/functions.jq
 def total(f): map(f) | add;
-```
-
-They can then be used in the prompt, e.g. `total(.price)`.
-After editing the file, press `g` (reload) to re-run the current filter with the new definitions.
-If the file contains an error, all filters fail with jq's error message until it is fixed.
-tjex's own builtins (e.g. `expand`) take precedence over functions with the same name and number of arguments.
-
-To use a different file, set `functions_file` in the configuration.
-To run a filter that uses your functions in plain jq, include the file there, too:
-
-```shell
-jq -L ~/.config/tjex 'include "functions"; total(.price)' example.json
 ```
 
 ### Key bindings
