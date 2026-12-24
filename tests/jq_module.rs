@@ -126,6 +126,10 @@ fn user_functions() {
                 assert_eq!(run(&import).unwrap(), json!(18), "{context}");
             }
 
+            // Errors in the filter do not quote the directives before it.
+            let error = run(".b | undefined_function").unwrap_err();
+            assert!(!error.contains("include"), "{context}: {error}");
+
             // Errors point to the file.
             std::fs::write(&functions, "def broken: . *;").unwrap();
             let error = run(".").unwrap_err();
