@@ -56,7 +56,7 @@ Differences to the terminal version:
   There is nothing to quit, so `q` and `C-q` do nothing.
 * A few keys belong to the browser: `Shift+Tab` moves the focus, `C-v`, `C-c` and `C-x` (and Cmd shortcuts on macOS) paste, copy and cut, and some browsers never pass `C-n`, `C-t` and `C-w` to a page (use the arrow keys or `n`/`p` in the table instead of `C-n`/`C-p`).
   `Alt` combinations that tjex does not bind type what the keyboard layout produces (e.g. `Option+5` for `[` on a German Mac); bound ones such as `Option+f` act as `M-f`.
-* There is no config file, so the default key bindings apply.
+* There is no config file, so the default key bindings apply, and there is no `functions.jq` for custom jq functions.
 
 ## How it works
 

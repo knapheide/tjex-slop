@@ -62,7 +62,7 @@ The terminal application (`main.rs`, `keys::key_name`, `tempfiles.rs`, and the `
 3. Load `~/.config/tjex/config.toml`.
    If it does not exist, an example config is written there (every option and every default binding, commented out) and defaults are used.
 4. Construct `Tjex`, which also applies the config's key rebindings.
-   Then set up the builtins module (`jq::setup_prelude`, see §5).
+   Then set up the builtins module (`jq::setup_prelude`) and the user's own functions (`Config::functions_path`), see §5.
 5. Enter raw mode and the alternate screen (`TerminalUi::new`).
    A panic hook restores the terminal so a crash doesn't leave the shell unusable.
 6. `Tjex::run` until quit, then restore the terminal and exit.
@@ -132,6 +132,18 @@ It is embedded into the binary (`jq::MODULE`) and made available to every filter
   Prompts starting with `import`/`include` fail in this mode.
 
 `include` with a `search` path works the same in jq, jaq and gojq (`tests/jq_module.rs`).
+
+### User functions
+
+Users can define their own jq functions in `functions.jq` next to the config file, or in the file given by `functions_file` (which, unlike the default, must exist at startup).
+If the file exists, `Jq::args` puts `include "functions" {search: "<config dir>"};` in front of the prelude.
+
+* It comes *before* the builtins because later definitions shadow earlier ones: a user function called `expand` must not break the expand hotkeys.
+  This is also the only position that works with `Prelude::Inline`.
+* It is always included, never inlined, so error messages name the file and line.
+* Existence is checked for every run, and jq reads the file itself, so `reload` is enough to pick up changes.
+
+### Output
 
 jq's stdout is parsed as **a single JSON value**.
 If a filter produces multiple outputs, parsing fails and the error is shown in the status line — the user is expected to wrap such filters in `[...]`.
@@ -374,7 +386,7 @@ Errors while carrying out an effect (`TjexError`) and `Effect::Status` messages 
 **Bindings as data.** `KeyBindings<A>` stores named functions (name, description, action enum value) and a key → function map.
 The same data drives: runtime dispatch, rebinding from `[bindings.<panel>]` in the config (by function name), the generated example config, and the README hotkey tables (`hotkey_table`).
 
-**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command` (defaults to `jq`; a build can change that with `TJEX_DEFAULT_JQ_COMMAND`, and the nix flake sets `jaq`), `highlight_background`, `search_background`.
+**Config options**: `float_precision`, `max_cell_width`, `copy_command` (defaults to emitting an OSC 52 escape sequence), `append_history_command` (defaults to atuin), `start_at_prompt`, `jq_command` (defaults to `jq`; a build can change that with `TJEX_DEFAULT_JQ_COMMAND`, and the nix flake sets `jaq`), `functions_file` (defaults to `functions.jq` next to the config file, see §5), `highlight_background`, `search_background`.
 
 ## 12. External side effects
 

@@ -3,7 +3,7 @@
 
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use indexmap::IndexMap;
@@ -23,6 +23,10 @@ pub const DEFAULT_JQ_COMMAND: &str = match option_env!("TJEX_DEFAULT_JQ_COMMAND"
     None => "jq",
 };
 
+/// Default name of the file with the user's own jq functions, next to the
+/// config file.
+pub const FUNCTIONS_FILE: &str = "functions.jq";
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -34,6 +38,8 @@ pub struct Config {
     pub append_history_command: String,
     pub start_at_prompt: bool,
     pub jq_command: String,
+    /// See [`Config::functions_path`].
+    pub functions_file: Option<String>,
     #[serde(deserialize_with = "deserialize_color")]
     pub highlight_background: Color,
     #[serde(deserialize_with = "deserialize_color")]
@@ -87,6 +93,7 @@ impl Default for Config {
                 .to_string(),
             start_at_prompt: false,
             jq_command: DEFAULT_JQ_COMMAND.to_string(),
+            functions_file: None,
             highlight_background: Color::Ansi(236),
             search_background: DEFAULT_SEARCH_BACKGROUND,
         }
@@ -118,6 +125,13 @@ For many setups, this wont work though.",
         "On startup, focus the jq prompt instead of the table panel",
     ),
     ("jq_command", "Name of or full path to the jq executable"),
+    (
+        "functions_file",
+        "File with your own jq functions, for use in the prompt, e.g.
+  def total(f): map(f) | add;
+The name must end in .jq. Relative paths start at the directory of this config file.
+By default, functions.jq in that directory is used, if it exists.",
+    ),
     (
         "highlight_background",
         "Background of the selected row and column while highlight_cross (h) is on:
@@ -171,6 +185,32 @@ impl Config {
             fs::write(path, make_example_config(bindings))?;
             Ok(Config::default())
         }
+    }
+
+    /// The absolute path of the file with the user's own jq functions:
+    /// `functions_file`, relative to the directory of the config file, or
+    /// [`FUNCTIONS_FILE`] there. Only the latter may be missing.
+    pub fn functions_path(&self, config_path: &Path) -> Result<PathBuf> {
+        let dir = std::path::absolute(config_path)?
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_default();
+        let Some(file) = &self.functions_file else {
+            return Ok(dir.join(FUNCTIONS_FILE));
+        };
+        let path = match (file.strip_prefix("~/"), std::env::var_os("HOME")) {
+            (Some(rest), Some(home)) => Path::new(&home).join(rest),
+            _ => dir.join(file),
+        };
+        let err = |msg| TjexError::new(format!("functions_file: {}: {msg}", path.display()));
+        // jq adds the extension to the name of the module itself.
+        if path.extension().is_none_or(|e| e != "jq") {
+            return Err(err("the file name must end in .jq"));
+        }
+        if !path.is_file() {
+            return Err(err("no such file"));
+        }
+        Ok(path)
     }
 
     pub fn do_copy(&self, s: &str) -> Result<()> {
@@ -227,6 +267,7 @@ pub fn make_example_config(bindings: &[(&str, Vec<FunctionInfo>)]) -> String {
             "append_history_command" => Some(dumps_str(&defaults.append_history_command)),
             "start_at_prompt" => Some(defaults.start_at_prompt.to_string()),
             "jq_command" => Some(dumps_str(&defaults.jq_command)),
+            "functions_file" => defaults.functions_file.as_deref().map(dumps_str),
             "highlight_background" => Some(format_color(defaults.highlight_background)),
             "search_background" => Some(format_color(defaults.search_background)),
             _ => unreachable!(),
@@ -325,6 +366,39 @@ mod tests {
         assert_eq!(config.copy_command.as_deref(), Some(""));
         assert_eq!(config.max_cell_width, 50);
         assert_eq!(config.highlight_background, Color::Ansi(236));
+    }
+
+    #[test]
+    fn functions_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.toml");
+        let path = |toml: &str| {
+            Config::from_toml(toml)
+                .unwrap()
+                .functions_path(&config_path)
+                .map_err(|e| e.msg)
+        };
+        // The default does not need to exist.
+        assert_eq!(path("").unwrap(), dir.path().join("functions.jq"));
+
+        let mine = dir.path().join("mine.jq");
+        let missing = path("functions_file = 'mine.jq'").unwrap_err();
+        assert!(missing.ends_with("mine.jq: no such file"), "{missing}");
+        fs::write(&mine, "").unwrap();
+        assert_eq!(path("functions_file = 'mine.jq'").unwrap(), mine);
+        let absolute = format!("functions_file = '{}'", mine.display());
+        assert_eq!(path(&absolute).unwrap(), mine);
+
+        fs::write(dir.path().join("mine.txt"), "").unwrap();
+        let extension = path("functions_file = 'mine.txt'").unwrap_err();
+        assert!(extension.ends_with("must end in .jq"), "{extension}");
+
+        // jq needs an absolute search path, also for `--config config.toml`.
+        let relative = Config::default().functions_path(Path::new("config.toml"));
+        assert_eq!(
+            relative.unwrap(),
+            std::env::current_dir().unwrap().join("functions.jq")
+        );
     }
 
     #[test]

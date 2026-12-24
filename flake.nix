@@ -183,6 +183,7 @@
                   start_at_prompt = true;
                   bindings.global."C-x" = "quit";
                 };
+                functions = "def twice: . * 2;";
               };
               bare = eval { linkModule = false; };
               bad = eval { settings.bindings.global."C-x" = "no_such_function"; };
@@ -192,6 +193,7 @@
             assert full.home.file.".jq/tjex.jq".source == "${tjex}/share/tjex/tjex.jq";
             assert !(bare.home.file ? ".jq/tjex.jq");
             assert !(bare.xdg.configFile ? "tjex/config.toml");
+            assert !(bare.xdg.configFile ? "tjex/functions.jq");
             pkgs.runCommand "tjex-home-manager" { } ''
               set -o pipefail
               # Run tjex with $1 as $XDG_CONFIG_HOME/tjex/config.toml and print
@@ -204,6 +206,7 @@
                 HOME=$dir/home XDG_CONFIG_HOME=$dir/xdg ${lib.getExe tjex} -n </dev/null 2>&1 >/dev/null || true
                 test ! -e $dir/home/.config/tjex/config.toml
               }
+              grep -qF 'def twice: . * 2;' ${full.xdg.configFile."tjex/functions.jq".source}
               run ${configFile full} | tee /dev/stderr | grep "terminal:" >/dev/null
               run ${configFile bad} | tee /dev/stderr | grep -F 'Unknown function "no_such_function"' >/dev/null
               touch $out

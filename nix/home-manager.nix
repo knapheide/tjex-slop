@@ -47,6 +47,17 @@ in
         configuration, which lists all options and key bindings, on first run.
       '';
     };
+
+    functions = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      example = "def total(f): map(f) | add;";
+      description = ''
+        Custom jq functions for use in the prompt, written to
+        {file}`$XDG_CONFIG_HOME/tjex/functions.jq`. If empty, no file is
+        written.
+      '';
+    };
   };
 
   config = lib.mkIf cfg.enable {
@@ -58,6 +69,10 @@ in
 
     xdg.configFile."tjex/config.toml" = lib.mkIf (cfg.settings != { }) {
       source = toml.generate "tjex-config.toml" cfg.settings;
+    };
+
+    xdg.configFile."tjex/functions.jq" = lib.mkIf (cfg.functions != "") {
+      source = pkgs.writeText "tjex-functions.jq" cfg.functions;
     };
   };
 }

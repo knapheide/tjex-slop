@@ -2,7 +2,7 @@
 
 use std::fs::File;
 use std::io::{self, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
@@ -10,7 +10,7 @@ use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::Duration;
 #[cfg(feature = "cli")]
-use std::{fs, io::Write, path::Path};
+use std::{fs, io::Write};
 
 use regex::Regex;
 use serde_json::Value;
@@ -48,6 +48,20 @@ impl Prelude {
             Prelude::Inline => MODULE.to_string(),
         }
     }
+}
+
+/// The directive that includes the user's own functions from `path`, a file
+/// named `<module>.jq`. It goes in front of the [`Prelude`], so that the
+/// builtins, which the hotkeys rely on, win over user functions with the same
+/// name and arity.
+fn include_functions(path: &Path) -> String {
+    let module = path.file_stem().unwrap_or_default().to_string_lossy();
+    let dir = path.parent().unwrap_or(Path::new("")).to_string_lossy();
+    format!(
+        "include {} {{search: {}}}; ",
+        dumps_str(&module),
+        dumps_str(&dir)
+    )
 }
 
 /// The directory tjex keeps its copy of the module in:
@@ -281,6 +295,7 @@ pub struct Jq {
     jq_command: String,
     float_precision: i32,
     prelude: Prelude,
+    functions: Option<PathBuf>,
     pub command: Option<String>,
     pending: Option<Pending>,
     pub latest_status: JqStatus,
@@ -299,6 +314,7 @@ impl Jq {
             jq_command,
             float_precision,
             prelude: Prelude::default(),
+            functions: None,
             command: None,
             pending: None,
             latest_status: JqStatus {
@@ -314,10 +330,23 @@ impl Jq {
         self.prelude = prelude;
     }
 
+    /// Set the file with the user's own jq functions: an absolute path ending
+    /// in `.jq`. Every run checks whether it exists, so it can be created
+    /// while tjex is running.
+    pub fn set_functions(&mut self, path: PathBuf) {
+        self.functions = Some(path);
+    }
+
     fn args(&self, command: &str) -> Vec<String> {
         let filter = if command.is_empty() { "." } else { command };
         let mut args = self.extra_args.clone();
-        args.push(format!("{}{filter}", self.prelude.header()));
+        let functions = self
+            .functions
+            .as_deref()
+            .filter(|path| path.is_file())
+            .map(include_functions)
+            .unwrap_or_default();
+        args.push(format!("{functions}{}{filter}", self.prelude.header()));
         args
     }
 
@@ -448,6 +477,14 @@ mod tests {
             r#"include "tjex" {search: "/a \"b\""}; "#
         );
         assert!(Prelude::Inline.header().ends_with('\n'));
+    }
+
+    #[test]
+    fn include_functions_directive() {
+        assert_eq!(
+            include_functions(Path::new("/a \"b\"/my.funcs.jq")),
+            r#"include "my.funcs" {search: "/a \"b\""}; "#
+        );
     }
 
     #[test]

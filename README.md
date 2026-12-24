@@ -75,6 +75,7 @@ imports = [ inputs.tjex.homeManagerModules.default ];
 programs.tjex = {
   enable = true;
   settings.start_at_prompt = true; # written to config.toml
+  functions = "def total(f): map(f) | add;"; # written to functions.jq
 };
 ```
 
@@ -213,6 +214,10 @@ The default location for the configuration file is `$XDG_CONFIG_HOME/tjex/config
 If that file does not exist but `~/.config/tjex/config.toml` does, the latter is used.
 A different file can be given with `--config`.
 An example configuration is automatically created when tjex is run for the first time.
+
+### Custom jq functions
+
+jq functions defined in `functions.jq`, next to the configuration file, can be used in the prompt.
 
 ### Key bindings
 
