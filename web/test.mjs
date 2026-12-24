@@ -548,7 +548,8 @@ test("seen: an error keeps the table, null too", async () => {
   await see(page, { focus: "pin" });
   await keys(page, "Control+a", "Control+k");
   await see(page, { prompt: "", status: "", detail: "" });
-  await page.keyboard.type(".[0].zz");
+  // In one go: typed key by key, `.[0]` may finish first and show its own table.
+  await page.keyboard.insertText(".[0].zz");
   await see(page, { status: "null", headers: ["", "a", "b", "n"] });
   await keys(page, "Control+a", "Control+k", "Alt+o");
   await see(page, { focus: "grid", cursor: " 22", status: "" });
