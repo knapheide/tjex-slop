@@ -129,6 +129,11 @@ impl Tjex {
         self.jq.set_prelude(prelude);
     }
 
+    /// Set the file with the user's own jq functions (see [`Jq::set_functions`]).
+    pub fn set_jq_functions(&mut self, path: PathBuf) {
+        self.jq.set_functions(path);
+    }
+
     fn apply_config_bindings(&mut self) -> Result<()> {
         for (panel, keys) in &self.config.bindings {
             for (key, function) in keys {

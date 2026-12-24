@@ -91,6 +91,52 @@ fn builtins_via_include_and_inline() {
     }
 }
 
+/// The user's own functions, from a file that need not exist.
+#[test]
+fn user_functions() {
+    let dir = tempfile::tempdir().unwrap();
+    install_module(dir.path()).unwrap();
+    let lib = tempfile::tempdir().unwrap();
+    std::fs::write(lib.path().join("mine.jq"), "def thrice: . * 3;").unwrap();
+    let search = tjex::json::dumps_str(&lib.path().to_string_lossy());
+    let import = format!(r#"import "mine" as m {{search: {search}}}; .b | twice | m::thrice"#);
+    for program in JQS.into_iter().filter(|p| available(p)) {
+        for prelude in [Prelude::Include(dir.path().into()), Prelude::Inline] {
+            let context = format!("{program} {prelude:?}");
+            let user = tempfile::tempdir().unwrap();
+            let functions = user.path().join("functions.jq");
+            let mut tmp = TmpFiles::default();
+            let file = tmp.create(input().to_string().as_bytes()).unwrap();
+            let mut jq = Jq::new(vec![file], false, program.to_string(), 8);
+            jq.set_prelude(prelude.clone());
+            jq.set_functions(functions.clone());
+            let run = |command: &str| jq.run_plain(Some(command)).map_err(|e| e.msg);
+
+            // No file: filters work, but the function is not defined.
+            assert_eq!(run(".").unwrap(), input(), "{context}");
+            assert!(run(".b | twice").is_err(), "{context}");
+
+            // The file is picked up without a restart. The builtins win over
+            // user functions of the same name.
+            let content = "def twice: . * 2;\ndef expand($k): \"mine\"; # no newline";
+            std::fs::write(&functions, content).unwrap();
+            assert_eq!(run(".b | twice").unwrap(), json!(6), "{context}");
+            assert_eq!(run(r#"expand("a")"#).unwrap(), expanded(), "{context}");
+            if prelude != Prelude::Inline {
+                assert_eq!(run(&import).unwrap(), json!(18), "{context}");
+            }
+
+            // Errors point to the file.
+            std::fs::write(&functions, "def broken: . *;").unwrap();
+            let error = run(".").unwrap_err();
+            assert!(error.contains("functions.jq"), "{context}: {error}");
+
+            std::fs::write(&functions, "").unwrap();
+            assert_eq!(run(".").unwrap(), input(), "{context}");
+        }
+    }
+}
+
 /// jq only accepts `import` and `include` at the very start of a program,
 /// so these only work if the builtins are included rather than inlined.
 #[test]

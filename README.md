@@ -75,6 +75,7 @@ imports = [ inputs.tjex.homeManagerModules.default ];
 programs.tjex = {
   enable = true;
   settings.start_at_prompt = true; # written to config.toml
+  functions = "def total(f): map(f) | add;"; # written to functions.jq
 };
 ```
 
@@ -213,6 +214,27 @@ The default location for the configuration file is `$XDG_CONFIG_HOME/tjex/config
 If that file does not exist but `~/.config/tjex/config.toml` does, the latter is used.
 A different file can be given with `--config`.
 An example configuration is automatically created when tjex is run for the first time.
+
+### Custom jq functions
+
+Define your own jq functions in `functions.jq`, in the same directory as the configuration file:
+
+```jq
+# ~/.config/tjex/functions.jq
+def total(f): map(f) | add;
+```
+
+They can then be used in the prompt, e.g. `total(.price)`.
+After editing the file, press `g` (reload) to re-run the current filter with the new definitions.
+If the file contains an error, all filters fail with jq's error message until it is fixed.
+tjex's own builtins (e.g. `expand`) take precedence over functions with the same name and number of arguments.
+
+To use a different file, set `functions_file` in the configuration.
+To run a filter that uses your functions in plain jq, include the file there, too:
+
+```shell
+jq -L ~/.config/tjex 'include "functions"; total(.price)' example.json
+```
 
 ### Key bindings
 

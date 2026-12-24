@@ -206,10 +206,12 @@ fn run(args: Args) -> Result<i32, String> {
     if let Some(width) = args.max_cell_width {
         config.max_cell_width = width;
     }
+    let functions = config.functions_path(&config_path).map_err(|e| e.msg)?;
 
     let mut tjex = Tjex::new(config, files, &args.command, args.slurp).map_err(|e| e.msg)?;
     tjex.argv = std::env::args().collect();
     tjex.set_jq_prelude(tjex::jq::setup_prelude());
+    tjex.set_jq_functions(functions);
 
     let mut ui = TerminalUi::new().map_err(|e| format!("terminal: {e}"))?;
     let code = tjex.run(&mut ui);
