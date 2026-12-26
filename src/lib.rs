@@ -11,6 +11,7 @@ pub mod json;
 pub mod json_table;
 pub mod keys;
 pub mod kill_ring;
+pub mod live_input;
 pub mod log;
 pub mod point;
 pub mod raw_view;

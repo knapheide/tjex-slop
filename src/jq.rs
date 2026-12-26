@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, TryRecvError};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 #[cfg(feature = "cli")]
 use std::{fs, io::Write};
 
@@ -18,6 +18,7 @@ use serde_json::Value;
 use crate::error::{Result, TjexError};
 use crate::json::dumps_str;
 use crate::json_table::{Table, TableKey, json_to_table};
+use crate::live_input::LiveInput;
 use crate::raw_view::RawDoc;
 
 /// The tjex builtins (`expand`, ...), as a jq module named `tjex`.
@@ -177,7 +178,8 @@ pub fn append_selector(command: &str, selector: &str) -> String {
 type ChildSlot = Arc<Mutex<Option<Child>>>;
 
 /// Run `program args...` with the concatenated `inputs` on stdin and parse
-/// its output as a single JSON value.
+/// its output as a single JSON value. With a `limit`, only that many bytes of
+/// each input are read.
 ///
 /// If `slot` is given, the child process is stored there while it runs, so
 /// that it can be killed from another thread.
@@ -185,6 +187,7 @@ fn run_jq(
     program: &str,
     args: &[String],
     inputs: &[PathBuf],
+    limit: Option<u64>,
     slot: Option<(&ChildSlot, &AtomicBool)>,
 ) -> Result<Value> {
     let mut child = Command::new(program)
@@ -214,7 +217,8 @@ fn run_jq(
     let feeder = thread::spawn(move || -> io::Result<()> {
         for path in inputs {
             let mut file = File::open(&path)
-                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
+                .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?
+                .take(limit.unwrap_or(u64::MAX));
             if io::copy(&mut file, &mut stdin).is_err() {
                 // Probably just because the jq process died.
                 return Ok(());
@@ -289,6 +293,9 @@ impl Drop for Pending {
 
 pub const PENDING_MESSAGE: &str = "...";
 
+/// Shortest time between a finished run and the next [`Jq::refresh`].
+const REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+
 /// Runs jq filters in the background, one at a time.
 pub struct Jq {
     files: Vec<PathBuf>,
@@ -300,6 +307,17 @@ pub struct Jq {
     pub command: Option<String>,
     pending: Option<Pending>,
     pub latest_status: JqStatus,
+    /// The input, if it is still growing.
+    live: Option<LiveInput>,
+    /// How much of `live` the last run was given.
+    limit: Option<u64>,
+    /// How much of `live` the last run that had an output was given.
+    shown_limit: Option<u64>,
+    /// The current run is due to new input, not to the user.
+    refreshing: bool,
+    started: Option<Instant>,
+    /// When the next refresh may start.
+    next_refresh: Option<Instant>,
 }
 
 impl Jq {
@@ -323,7 +341,19 @@ impl Jq {
                 has_table: false,
                 has_doc: false,
             },
+            live: None,
+            limit: None,
+            shown_limit: None,
+            refreshing: false,
+            started: None,
+            next_refresh: None,
         }
+    }
+
+    /// Follow an input that is still growing; its file has to be the only one.
+    pub fn set_live_input(&mut self, live: LiveInput) {
+        debug_assert_eq!(self.files, [live.path()]);
+        self.live = Some(live);
     }
 
     /// Set how the builtins are made available. Takes effect with the next run.
@@ -356,7 +386,37 @@ impl Jq {
         if !force && self.command.as_deref() == Some(command) {
             return;
         }
+        self.start(command);
+    }
+
+    /// Run the current command again if there is new input. This never
+    /// cancels a run, and leaves some time between them: every run processes
+    /// the whole input again.
+    pub fn refresh(&mut self) {
+        let (Some(live), Some(command)) = (&self.live, &self.command) else {
+            return;
+        };
+        if self.pending.is_some()
+            || self.limit == Some(live.len())
+            || self.next_refresh.is_some_and(|t| Instant::now() < t)
+        {
+            return;
+        }
+        let command = command.clone();
+        self.start(&command);
+        self.refreshing = true;
+    }
+
+    /// Whether the current run was started by [`Self::refresh`].
+    pub fn is_refreshing(&self) -> bool {
+        self.refreshing && self.pending.is_some()
+    }
+
+    fn start(&mut self, command: &str) {
         self.pending = None; // cancels the previous run
+        self.refreshing = false;
+        self.limit = self.live.as_ref().map(LiveInput::len);
+        self.started = Some(Instant::now());
 
         let (tx, rx) = mpsc::channel();
         let child: ChildSlot = Arc::new(Mutex::new(None));
@@ -364,10 +424,12 @@ impl Jq {
         let program = self.jq_command.clone();
         let args = self.args(command);
         let files = self.files.clone();
+        let limit = self.limit;
         let float_precision = self.float_precision;
         let (child2, cancelled2) = (child.clone(), cancelled.clone());
         thread::spawn(move || {
-            let result = match run_jq(&program, &args, &files, Some((&child2, &cancelled2))) {
+            let slot = Some((&child2, &*cancelled2));
+            let result = match run_jq(&program, &args, &files, limit, slot) {
                 Ok(Value::Null) => JqResult {
                     message: "null".to_string(),
                     table: None,
@@ -440,6 +502,13 @@ impl Jq {
             }
         };
         self.pending = None;
+        if result.doc.is_some() {
+            self.shown_limit = self.limit;
+        }
+        // Don't keep the first values waiting.
+        self.next_refresh = (self.started.take())
+            .filter(|_| self.limit != Some(0))
+            .map(|started| Instant::now() + started.elapsed().max(REFRESH_INTERVAL));
         self.latest_status = JqStatus {
             message: result.message.clone(),
             has_table: result.table.is_some(),
@@ -448,10 +517,18 @@ impl Jq {
         Some(result)
     }
 
-    /// Run a command synchronously, by default the current one.
+    /// Run a command synchronously, by default the current one, on the input
+    /// that the output on screen is from.
     pub fn run_plain(&self, command: Option<&str>) -> Result<Value> {
         let command = command.or(self.command.as_deref()).unwrap_or("");
-        run_jq(&self.jq_command, &self.args(command), &self.files, None)
+        let limit = self.shown_limit.or(self.limit);
+        run_jq(
+            &self.jq_command,
+            &self.args(command),
+            &self.files,
+            limit,
+            None,
+        )
     }
 }
 

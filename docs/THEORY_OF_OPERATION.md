@@ -37,6 +37,7 @@ This has three consequences that shape the whole design:
 | `help.rs` | The help overlay: which hotkeys are available in the active panel (global keys minus those shadowed by the panel or by text input in the prompt), laid out in a scrollable box, and its own key bindings. |
 | `text_panel.rs` | Static text panels (status line) and the single-line emacs-style prompt editor. |
 | `history.rs` | Linear undo/redo used by the prompt. |
+| `live_input.rs` | `LiveInput`: copies stdin to a file in the background, keeping track of the last complete JSON value. |
 | `kill_ring.rs` | Emacs-style kill ring for `C-k` / `C-y` / `M-y`. |
 | `search.rs` | Emacs-style incremental search (§8a): `ISearch`, the steps of one search, which asks the frontend to `Find` each match; `Matcher` (smart case); the search key bindings. |
 | `screen.rs` | A curses-like in-memory character buffer and clipped, scrollable `Region`s. |
@@ -56,6 +57,7 @@ The terminal application (`main.rs`, `keys::key_name`, `tempfiles.rs`, and the `
 2. **Normalise inputs to regular files.** jq is re-run on every prompt change, so the input must be re-readable:
    * `--null-input` replaces the inputs with a temp file containing `null`.
    * With no files, stdin is read to the end into a temp file (an error if stdin is a terminal).
+     With `--slurp`, a thread does this while tjex is already running (`LiveInput`, see §5).
    * Any path that isn't a regular file (e.g. a `<(…)` process substitution or a FIFO) is read once and copied into a temp file.
 
    `TmpFiles` owns these and deletes them on drop.
@@ -86,6 +88,7 @@ loop:
         handle it (may edit prompt, move cursor, set status, quit)
         jq.update(prompt)          # no-op if the prompt text is unchanged
         mark redraw; continue      # drain all queued keys before drawing
+    start a refresh if there is new live input (§5)
     if a jq result arrived, or redraw is pending:
         draw panels into Screen; ui.present(screen); continue
     ui.idle()                      # wait ≤10 ms for input
@@ -171,6 +174,24 @@ A cancelled worker whose run still succeeds discards its result rather than send
 Switching to the table is refused while the latest run has no table (error, `null`, or still pending), keeping focus on the prompt where it can be fixed.
 
 `run_plain` runs jq synchronously; it's used for one-shot copy actions.
+
+### Live input
+
+With `--slurp` and no files, the table follows stdin while it is being written.
+`LiveInput` appends stdin to a temp file and scans it for the ends of top-level values, since jq fails on input that ends within a value.
+Every run is given a fixed length of that file, up to the last complete value when it started, so input that arrives meanwhile doesn't matter.
+`run_plain` uses the length that the output on screen is from.
+At the end of the input, that length becomes everything, so jq reports a value that was never finished.
+
+`Jq::refresh`, called from the main loop, runs the current command again if there is new input:
+
+* It never cancels a run; otherwise, with fast input, none would ever finish.
+* It waits after each run for as long as that run took, but at least 250 ms, since every run processes the whole input again.
+
+A refresh goes through `Session::finished` like a `reload`, so the cursor and scroll position stay (by position, not by content: with a filter like `sort_by`, or when new columns appear, something else may move under the cursor).
+Unlike a `reload`, it doesn't show `...`, and leaves the status line alone if jq's message is the same as before.
+New output would end a search, so while one is active no refresh starts, and the result of a running one is left until the search is over.
+`reading…` at the end of the status line shows that there may be more input.
 
 ## 6. From JSON to a table (`json_table.rs`)
 
@@ -408,6 +429,7 @@ The same data drives: runtime dispatch, rebinding from `[bindings.<panel>]` in t
   Each case specifies a screen size, inputs, an optional config (e.g. a different `jq_command`), and a list of `input` / `type` / `sleep` / `expect` steps; `expect` compares the full screen text (and, if the step has `backgrounds`, a `#`/`.` mask of the cells with a background color), retrying until a timeout since jq is asynchronous.
   Cases for an uninstalled jq implementation are skipped unless `TJEX_REQUIRE_ALL_JQS` is set (as in CI).
   Run with `TJEX_UPDATE_CASES=1` (optionally `TJEX_UPDATE_PATTERN=<regex>`) to re-record expected screens.
+* **`tests/live_input.rs`** runs `Tjex` on an input that grows step by step.
 * **`tests/readme.rs`** fails if the README hotkey table is out of date; `TJEX_UPDATE_README=1` regenerates it.
 
 CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and `cargo clippy -D warnings`.
@@ -415,7 +437,7 @@ CI (`.github/workflows/test.yml`) runs `cargo test`, `cargo fmt --check` and `ca
 ## 14. Known limitations that follow from the design
 
 * A filter must produce exactly one JSON value; streams are an error.
-* Input is fully buffered to disk and re-read by jq on every change, so very large inputs make each keystroke cost a full jq run (mitigated, not eliminated, by cancellation).
+* Input is fully buffered to disk and re-read by jq on every change (and every refresh of a live input), so very large inputs make each keystroke cost a full jq run (mitigated, not eliminated, by cancellation).
 * `sort_by_col` only works on arrays; `expand`/`delete` need a concrete key and refuse the `Undefined` row/column.
 
 ## 15. The web frontend (`web/`)
