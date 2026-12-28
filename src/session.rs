@@ -688,6 +688,10 @@ impl<T: DerefMut<Target = TableNav>, R: DerefMut<Target = RawViewNav>> Session<T
         self.search.as_ref().map(|s| s.isearch.prompt())
     }
 
+    pub fn is_searching(&self) -> bool {
+        self.search.is_some()
+    }
+
     fn start_search(&mut self, forward: bool) {
         let (origin, from) = match self.active {
             Panel::RawView => (

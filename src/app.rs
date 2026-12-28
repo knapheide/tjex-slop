@@ -9,6 +9,7 @@ use crate::error::{Result, TjexError};
 use crate::help::{HelpAction, HelpOverlay, available_bindings, display_key, help_bindings};
 use crate::jq::{Jq, JqResult, PENDING_MESSAGE, append_selector, keys_to_selector};
 use crate::json::{copy_text, dumps};
+use crate::live_input::LiveInput;
 use crate::log;
 use crate::point::Point;
 use crate::raw_view::{RawViewPanel, raw_view_bindings};
@@ -84,6 +85,11 @@ pub struct Tjex {
     status_detail: TextPanel,
     status_detail_height: i32,
     jq: Jq,
+    /// Message of the last finished jq run.
+    jq_message: String,
+    live: Option<LiveInput>,
+    /// Status of `live` in the status line.
+    live_status: Option<String>,
     help_bindings: KeyBindings<HelpAction>,
     /// The help overlay, while it is open.
     help: Option<HelpOverlay>,
@@ -116,6 +122,9 @@ impl Tjex {
                 ..TextPanel::new("", true)
             },
             status_detail_height: 0,
+            jq_message: String::new(),
+            live: None,
+            live_status: None,
             help_bindings: help_bindings(),
             help: None,
             quit: false,
@@ -132,6 +141,13 @@ impl Tjex {
     /// Set the file with the user's own jq functions (see [`Jq::set_functions`]).
     pub fn set_jq_functions(&mut self, path: PathBuf) {
         self.jq.set_functions(path);
+    }
+
+    /// Update the output while this input grows. Its file has to be the only
+    /// input file.
+    pub fn set_live_input(&mut self, live: LiveInput) {
+        self.jq.set_live_input(live.clone());
+        self.live = Some(live);
     }
 
     fn apply_config_bindings(&mut self) -> Result<()> {
@@ -185,6 +201,11 @@ impl Tjex {
 
     /// Process a finished jq run. Returns true if a redraw is necessary.
     fn update_jq_status(&mut self, block: bool) -> bool {
+        let refreshing = self.jq.is_refreshing();
+        if refreshing && self.session.is_searching() {
+            // New output would end the search: leave it for later.
+            return false;
+        }
         let Some(JqResult {
             message,
             table,
@@ -194,6 +215,9 @@ impl Tjex {
             return false;
         };
         if message == PENDING_MESSAGE {
+            if refreshing {
+                return false;
+            }
             // If result is pending, don't clear previous error message
             let changed = self.status.content != message;
             self.status.content = message;
@@ -211,6 +235,10 @@ impl Tjex {
         if doc.is_some() {
             self.session.raw_view.doc = doc;
         }
+        // A refresh that has nothing new to say doesn't replace messages
+        // like "Copied.".
+        let silent = refreshing && message == self.jq_message;
+        self.jq_message.clone_from(&message);
         let finished = Finished {
             filter,
             message,
@@ -219,8 +247,25 @@ impl Tjex {
         };
         let mut effects = Vec::new();
         self.session.finished(finished, &mut effects);
+        if silent {
+            effects.retain(|e| !matches!(e, Effect::Status { .. }));
+        }
         self.carry_out(effects);
         true
+    }
+
+    /// Follow the live input, if any. Returns true if a redraw is necessary.
+    fn update_live(&mut self) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let status = live.status();
+        if !self.session.is_searching() {
+            self.jq.refresh();
+        }
+        let changed = self.live_status != status;
+        self.live_status = status;
+        changed
     }
 
     fn append_history(&self) -> String {
@@ -429,10 +474,16 @@ impl Tjex {
             let region = Region::new(Point::new(size.y - 1, 0), Point::new(1, size.x));
             region.putstr(screen, Point::ZERO, &text, A_NORMAL);
         }
-        if raw_view {
-            // Position indicator at the end of the status line.
+        // At the end of the status line: the status of the live input and the
+        // position in the raw view, or just the latter if there is no room.
+        let position = if raw_view {
             let (first, last, len) = self.session.raw_view.position();
-            let text = format!(" {first}-{last}/{len}");
+            format!(" {first}-{last}/{len}")
+        } else {
+            String::new()
+        };
+        let live = (self.live_status.as_ref()).map(|s| format!(" {s}{position}"));
+        for text in live.into_iter().chain([position]) {
             let width = text.chars().count() as i32;
             if prompt_width + width <= size.x {
                 let region = Region::new(
@@ -440,6 +491,7 @@ impl Tjex {
                     Point::new(1, width),
                 );
                 region.putstr(screen, Point::ZERO, &text, A_DIM);
+                break;
             }
         }
         if let Some(help) = &self.help {
@@ -470,7 +522,9 @@ impl Tjex {
                 continue;
             }
 
-            if self.update_jq_status(false) || redraw {
+            redraw |= self.update_jq_status(false);
+            redraw |= self.update_live();
+            if redraw {
                 self.draw();
                 ui.present(&self.screen);
                 redraw = false;

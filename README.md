@@ -15,6 +15,7 @@ tjex example.json
 ```
 
 If no file is given, `tjex` will try to read json from stdin.
+With `--slurp`, it doesn't wait for the end of the input: the table is updated as more values arrive.
 You will start out in the table panel.
 Use the arrow keys to navigate around the table and press `<return>` to descend into the currently selected cell.
 The prompt at the bottom will update to show the current path.

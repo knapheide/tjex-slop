@@ -13,6 +13,7 @@ use crossterm::{cursor, execute, queue, terminal};
 use tjex::app::{Tjex, Ui, default_bindings_info};
 use tjex::config::Config;
 use tjex::keys::key_name;
+use tjex::live_input::LiveInput;
 use tjex::point::Point;
 use tjex::screen::{self, A_BOLD, A_DIM, A_REVERSE, A_UNDERLINE, Attr, Cell, Screen};
 use tjex::tempfiles::TmpFiles;
@@ -34,7 +35,8 @@ struct Args {
     logfile: Option<PathBuf>,
     #[arg(short = 'w', long)]
     max_cell_width: Option<i32>,
-    /// Pass --slurp to jq
+    /// Pass --slurp to jq. When reading from stdin, the table is updated as
+    /// more values arrive.
     #[arg(short, long)]
     slurp: bool,
     /// Use `null` as input
@@ -174,6 +176,7 @@ fn run(args: Args) -> Result<i32, String> {
     let mut tmpfile = |content: &[u8]| tmp.create(content).map_err(|e| e.to_string());
 
     let mut files = args.file;
+    let mut live = None;
     if args.null_input {
         files = vec![tmpfile(b"null")?];
     }
@@ -181,11 +184,17 @@ fn run(args: Args) -> Result<i32, String> {
         if io::stdin().is_terminal() {
             return Err("no input files given and stdin is a terminal".to_string());
         }
-        let mut input = Vec::new();
-        io::stdin()
-            .read_to_end(&mut input)
-            .map_err(|e| format!("stdin: {e}"))?;
-        files = vec![tmpfile(&input)?];
+        if args.slurp {
+            let path = tmpfile(b"")?;
+            files = vec![path.clone()];
+            live = Some(LiveInput::start(io::stdin(), path).map_err(|e| format!("stdin: {e}"))?);
+        } else {
+            let mut input = Vec::new();
+            io::stdin()
+                .read_to_end(&mut input)
+                .map_err(|e| format!("stdin: {e}"))?;
+            files = vec![tmpfile(&input)?];
+        }
     }
     for file in &mut files {
         if !file.is_file() {
@@ -212,6 +221,9 @@ fn run(args: Args) -> Result<i32, String> {
     tjex.argv = std::env::args().collect();
     tjex.set_jq_prelude(tjex::jq::setup_prelude());
     tjex.set_jq_functions(functions);
+    if let Some(live) = live {
+        tjex.set_live_input(live);
+    }
 
     let mut ui = TerminalUi::new().map_err(|e| format!("terminal: {e}"))?;
     let code = tjex.run(&mut ui);
